@@ -1,0 +1,59 @@
+# ============================================================
+#  for_love —— 仓库忽略规则
+#  原则:代码进仓库,数据不进仓库,密钥不进仓库,构建产物不进仓库
+# ============================================================
+
+# ---------------- Android / Gradle ----------------
+*.iml
+.gradle/
+.idea/
+local.properties
+build/
+captures/
+.navigation/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+
+# ---------------- Python / 服务端 ----------------
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---------------- 数据与备份(绝不入库)----------------
+# 数据库是二进制且含私人内容,每次改动整个文件都变,进仓库会让历史膨胀
+server/data/
+server/backup/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# ---------------- 密钥与本地配置 ----------------
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+keystore.properties
+secrets.properties
+
+# ---------------- 系统与编辑器 ----------------
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+*.log
