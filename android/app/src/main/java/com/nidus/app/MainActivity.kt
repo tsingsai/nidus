@@ -14,9 +14,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.nidus.app.ui.DayScreen
 import com.nidus.app.ui.MonthScreen
+import com.nidus.app.ui.YearScreen
 import com.nidus.app.ui.theme.NidusTheme
 import java.time.LocalDate
 import java.time.YearMonth
+
+/** 当前看到的是哪一层。日 → 月 → 年,一层比一层粗。 */
+private enum class ViewMode { DAY, MONTH, YEAR }
 
 class MainActivity : ComponentActivity() {
 
@@ -32,40 +36,59 @@ class MainActivity : ComponentActivity() {
         setContent {
             NidusTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    // 正在看哪一天
+                    var mode by remember { mutableStateOf(ViewMode.DAY) }
                     var currentDate by remember { mutableStateOf(LocalDate.now()) }
-                    // 是否处在月视图
-                    var showingMonth by remember { mutableStateOf(false) }
-                    // 月视图正在看哪个月
                     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
+                    var currentYear by remember { mutableStateOf(LocalDate.now().year) }
 
-                    // 在月视图里按返回:回到日视图,而不是退出 App
-                    BackHandler(enabled = showingMonth) { showingMonth = false }
+                    // 返回键沿着层级往回退:年 → 月 → 日 → 退出
+                    BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
+                    BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
 
-                    if (showingMonth) {
-                        MonthScreen(
-                            month = currentMonth,
-                            onPrevMonth = { currentMonth = currentMonth.minusMonths(1) },
-                            onNextMonth = { currentMonth = currentMonth.plusMonths(1) },
-                            onSelectDay = { day ->
-                                currentDate = day
-                                showingMonth = false
-                            },
-                            onJumpToToday = {
-                                currentDate = LocalDate.now()
-                                currentMonth = YearMonth.now()
-                                showingMonth = false
-                            },
-                        )
-                    } else {
-                        DayScreen(
+                    when (mode) {
+                        ViewMode.DAY -> DayScreen(
                             date = currentDate,
                             flipResetSignal = flipResetSignal.value,
                             onLongPressDate = {
                                 currentMonth = YearMonth.from(currentDate)
-                                showingMonth = true
+                                mode = ViewMode.MONTH
                             },
                             onJumpToToday = { currentDate = LocalDate.now() },
+                        )
+
+                        ViewMode.MONTH -> MonthScreen(
+                            month = currentMonth,
+                            onPrevMonth = { currentMonth = currentMonth.minusMonths(1) },
+                            onNextMonth = { currentMonth = currentMonth.plusMonths(1) },
+                            onOpenYear = {
+                                currentYear = currentMonth.year
+                                mode = ViewMode.YEAR
+                            },
+                            onSelectDay = { day ->
+                                currentDate = day
+                                mode = ViewMode.DAY
+                            },
+                            onJumpToToday = {
+                                currentDate = LocalDate.now()
+                                currentMonth = YearMonth.now()
+                                mode = ViewMode.DAY
+                            },
+                        )
+
+                        ViewMode.YEAR -> YearScreen(
+                            year = currentYear,
+                            onPrevYear = { currentYear -= 1 },
+                            onNextYear = { currentYear += 1 },
+                            onSelectMonth = { month ->
+                                currentMonth = YearMonth.of(currentYear, month)
+                                mode = ViewMode.MONTH
+                            },
+                            onJumpToToday = {
+                                currentDate = LocalDate.now()
+                                currentMonth = YearMonth.now()
+                                currentYear = LocalDate.now().year
+                                mode = ViewMode.DAY
+                            },
                         )
                     }
                 }

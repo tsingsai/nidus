@@ -42,6 +42,18 @@ class NoteRepository(context: Context) {
         }
     }
 
+    /** 某一年里"有记事"的那些月份。年视图用它画黑点。 */
+    fun observeMonthsInYear(year: Int): Flow<Set<YearMonth>> {
+        val zone = ZoneId.systemDefault()
+        val start = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return dao.observeBetween(start, end).map { list ->
+            list.map { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() }
+                .map { YearMonth.of(it.year, it.month) }
+                .toSet()
+        }
+    }
+
     /**
      * 新建一条。
      *

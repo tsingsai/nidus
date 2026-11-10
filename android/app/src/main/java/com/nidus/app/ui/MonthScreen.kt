@@ -53,6 +53,7 @@ fun MonthScreen(
     month: YearMonth,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    onOpenYear: () -> Unit,
     onSelectDay: (LocalDate) -> Unit,
     onJumpToToday: () -> Unit,
 ) {
@@ -78,7 +79,7 @@ fun MonthScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            MonthHeader(month, onPrevMonth, onNextMonth)
+            MonthHeader(month, onPrevMonth, onNextMonth, onOpenYear)
             WeekHeader()
             LazyVerticalGrid(
                 columns = GridCells.Fixed(7),
@@ -108,6 +109,7 @@ private fun MonthHeader(
     month: YearMonth,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    onOpenYear: () -> Unit,
 ) {
     Column {
         Row(
@@ -123,7 +125,10 @@ private fun MonthHeader(
             Text(
                 text = "${month.year}年${month.monthValue}月",
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenYear)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             )
             TextButton(onClick = onNextMonth) {
                 Text(text = "›", fontSize = 20.sp)
