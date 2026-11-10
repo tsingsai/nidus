@@ -1,9 +1,11 @@
 package com.nidus.app.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,22 +14,43 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.nidus.app.ui.model.Note
 import java.time.Duration
 import java.time.format.DateTimeFormatter
 
 private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+/** 气泡左右内边距,和 Box 的 padding 保持一致。 */
+private val BUBBLE_PADDING = 16.dp
+
+/** 字数与三个方块之间的间距。 */
+private val COUNT_GAP = 8.dp
+
+/** 三个方块的尺寸与间距(和 BackFace 里的写法保持一致)。 */
+private val BLOCK_WIDTH = 16.dp
+private val BLOCK_HEIGHT = 11.dp
+private val BLOCK_GAP = 4.dp
 
 /**
  * 字数:非空白字符数。
@@ -50,17 +73,25 @@ private fun charCount(text: String): Int {
 /**
  * 一条记事的气泡。
  *
- * 两种状态:
- *   背面(默认)—— 起止时间 + 字数 + 遮蔽标记,不显示正文
- *   正面        —— 用时 + 正文
+ * 交互:
+ *   点击            → 翻盖
+ *   长按后拖动      → 打开圆环菜单(位置由外部换算并绘制)
  *
- * 点击整个气泡切换状态,切换时上下翻转。
+ * 视觉:
+ *   [highlighted]  表示"这条正在被操作":保持加深,并略微放大
+ *   [dimmed]       表示"别的条正在被操作":淡出
  */
 @Composable
 fun NoteBubble(
     note: Note,
     flipped: Boolean,
+    highlighted: Boolean,
+    dimmed: Boolean,
     onToggle: () -> Unit,
+    onRingStart: (Offset) -> Unit,
+    onRingMove: (Offset) -> Unit,
+    onRingEnd: () -> Unit,
+    onRingCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val rotation: Float by animateFloatAsState(
@@ -68,6 +99,60 @@ fun NoteBubble(
         animationSpec = tween(durationMillis = 260),
         label = "note-flip",
     )
+    val scale: Float by animateFloatAsState(
+        targetValue = if (highlighted) 1.03f else 1f,
+        animationSpec = tween(durationMillis = 160),
+        label = "note-scale",
+    )
+    val background by animateColorAsState(
+        targetValue = if (highlighted) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "note-bg",
+    )
+
+    // 用来把气泡内的坐标换算成屏幕坐标,圆环要画在屏幕上
+    val coordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val toRoot: (Offset) -> Offset = { local ->
+        coordinates.value?.localToRoot(local) ?: local
+    }
+
+    // 手势块只在首次组合时创建一次,直接抓参数会拿到旧值。
+    // rememberUpdatedState 保证回调里读到的永远是最新的那一份。
+    val currentOnToggle by rememberUpdatedState(onToggle)
+    val currentOnRingStart by rememberUpdatedState(onRingStart)
+    val currentOnRingMove by rememberUpdatedState(onRingMove)
+    val currentOnRingEnd by rememberUpdatedState(onRingEnd)
+    val currentOnRingCancel by rememberUpdatedState(onRingCancel)
+    val currentFlipped by rememberUpdatedState(flipped)
+
+    // 触发区的两条界限:按**真实字号**量出来,不写死 dp。
+    // 系统字体变大、换字体、换手机,量出来的宽度都会跟着变。
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelSmall
+    val localDensity = LocalDensity.current
+
+    val bandLeftPx = remember(textMeasurer, labelStyle, localDensity) {
+        // 左界限 =「思考已完成，用时」这几个字的右边缘(连同左内边距)
+        val frontLabel = textMeasurer
+            .measure(AnnotatedString("思考已完成，用时"), labelStyle)
+            .size.width.toFloat()
+        with(localDensity) { BUBBLE_PADDING.toPx() } + frontLabel
+    }
+
+    val bandRightInsetPx = remember(textMeasurer, labelStyle, localDensity) {
+        val countWidth = textMeasurer
+            .measure(AnnotatedString("0000"), labelStyle)
+            .size.width.toFloat()
+        with(localDensity) {
+            BUBBLE_PADDING.toPx() +
+                (BLOCK_WIDTH * 3 + BLOCK_GAP * 2 + COUNT_GAP).toPx() +
+                countWidth
+        }
+    }
 
     Box(
         modifier = modifier
@@ -75,10 +160,45 @@ fun NoteBubble(
             .graphicsLayer {
                 rotationX = rotation
                 cameraDistance = 16f * density
+                scaleX = scale
+                scaleY = scale
             }
+            .alpha(if (dimmed) 0.32f else 1f)
+            .onGloballyPositioned { coordinates.value = it }
             .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onToggle)
+            .background(background)
+            .pointerInput(note.id) {
+                detectTapGestures(
+                    onTap = { currentOnToggle() },
+                    // 长按交给下面的拖动手势;这里给个空实现,避免长按又被当成点击
+                    onLongPress = { },
+                )
+            }
+            .pointerInput(note.id, bandLeftPx, bandRightInsetPx) {
+                // 只有落在两条界限之间才认这次长按;按到两侧的文字上不算
+                var active = false
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { offset ->
+                        val rightPx = size.width - bandRightInsetPx
+                        // 三条同时满足才认:落在带子里、且这条是正面
+                        active = offset.x >= bandLeftPx &&
+                            offset.x <= rightPx &&
+                            currentFlipped
+                        if (active) currentOnRingStart(toRoot(offset))
+                    },
+                    onDrag = { change, _ ->
+                        if (active) currentOnRingMove(toRoot(change.position))
+                    },
+                    onDragEnd = {
+                        if (active) currentOnRingEnd()
+                        active = false
+                    },
+                    onDragCancel = {
+                        if (active) currentOnRingCancel()
+                        active = false
+                    },
+                )
+            }
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         // 0~90 度时看到背面;超过 90 度翻到正面,再把内容自身转 180 度,避免镜像
@@ -113,7 +233,7 @@ private fun BackFace(note: Note) {
             style = MaterialTheme.typography.labelSmall,
             color = muted,
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.size(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             repeat(3) {
                 Box(

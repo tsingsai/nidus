@@ -54,6 +54,11 @@ class NoteRepository(context: Context) {
         }
     }
 
+    /** 删除一条。现在是真删,没有回收站。 */
+    suspend fun delete(id: String) {
+        dao.deleteById(id)
+    }
+
     /**
      * 新建一条。
      *

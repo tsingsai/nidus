@@ -28,4 +28,8 @@ interface NoteDao {
     /** 主键相同的记录会被覆盖,所以同一个 id 重复写入不会产生两行。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(note: NoteEntity)
+
+    /** 按 id 删除。现在是真的删;以后要回收站,就改成打标记。 */
+    @Query("DELETE FROM note WHERE id = :id")
+    suspend fun deleteById(id: String)
 }
