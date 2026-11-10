@@ -20,22 +20,23 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.nidus.app.ui.model.Note
-import com.nidus.app.ui.model.sampleNotes
+import com.nidus.app.data.NoteRepository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalDateTime
 
 private val WEEKDAY_CN: Map<DayOfWeek, String> = mapOf(
     DayOfWeek.MONDAY to "周一",
@@ -50,28 +51,32 @@ private val WEEKDAY_CN: Map<DayOfWeek, String> = mapOf(
 /**
  * 日视图(今天)。
  *
- * 数据仍是内存里的假数据,关掉 App 会回到最初的三条。
+ * 数据来自 [NoteRepository](落在 SQLite 里),关掉 App 再打开内容还在。
  *
  * [flipResetSignal] 每次变化时,所有气泡回到背面。由宿主在 App 切到后台时递增。
  */
 @Composable
 fun DayScreen(flipResetSignal: Int) {
-    val notes = remember { mutableStateListOf<Note>().also { it.addAll(sampleNotes()) } }
-    val flippedIds = remember(flipResetSignal) { mutableStateOf<Set<String>>(emptySet()) }
+    val context = LocalContext.current
+    val repository = remember { NoteRepository(context) }
+    // 固定住 Flow 实例,避免每次重组都重新订阅数据库
+    val notesFlow = remember { repository.observeAll() }
+    val notes by notesFlow.collectAsState(initial = emptyList())
 
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val listState = rememberLazyListState()
+
+    val flippedIds = remember(flipResetSignal) { mutableStateOf<Set<String>>(emptySet()) }
     var editing by remember { mutableStateOf(false) }
     var draftText by remember { mutableStateOf("") }
 
     /** 每开一个新草稿 +1。用它做编辑器的 key,让编辑器重建,从而重新获取焦点。 */
     var draftSeq by remember { mutableStateOf(0) }
 
-    val focusManager = LocalFocusManager.current
-    val listState = rememberLazyListState()
-
     /**
      * 结束当前草稿:有内容就落成一条记事,空草稿什么也不留。
-     * [clearFocus] 为 false 时不主动清焦点——用于"保存后立刻开新草稿"的场景,
-     * 避免焦点被清掉后新草稿接不上。
+     * [clearFocus] 为 false 时不主动清焦点——用于"保存后立刻开新草稿"的场景。
      */
     val finishDraft: (Boolean) -> Unit = { clearFocus ->
         if (editing) {
@@ -79,13 +84,11 @@ fun DayScreen(flipResetSignal: Int) {
             editing = false
             draftText = ""
             if (text.isNotEmpty()) {
-                val note = Note(
-                    id = "new-" + System.nanoTime(),
-                    createdAt = LocalDateTime.now(),
-                    content = text,
-                )
-                notes.add(note)
-                flippedIds.value = flippedIds.value + note.id
+                scope.launch {
+                    val id = repository.add(text)
+                    // 刚写的那条保持正面
+                    flippedIds.value = flippedIds.value + id
+                }
             }
             if (clearFocus) {
                 focusManager.clearFocus()
