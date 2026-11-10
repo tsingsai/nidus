@@ -5,6 +5,7 @@ import com.nidus.app.ui.model.Note
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.UUID
@@ -12,23 +13,38 @@ import java.util.UUID
 /**
  * 界面唯一的数据入口。
  *
- * 界面只说"我要今天的记事""帮我存一条",不关心底下是数据库还是别的。
+ * 界面只说"我要某一天的记事""帮我存一条",不关心底下是数据库还是别的。
  * 以后加同步、加加密,改这一层即可,界面不用动。
  */
 class NoteRepository(context: Context) {
 
     private val dao: NoteDao = NidusDatabase.get(context).noteDao()
 
-    /** 所有记事,按时间正序。数据变化时自动推送新列表。 */
-    fun observeAll(): Flow<List<Note>> =
-        dao.observeAll().map { list -> list.map { it.toNote() } }
+    /**
+     * 某一天的记事,按时间正序。
+     * 边界按"零点分界"算:[当天 0:00, 次日 0:00)。
+     */
+    fun observeDay(date: LocalDate): Flow<List<Note>> {
+        val zone = ZoneId.systemDefault()
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return dao.observeBetween(start, end).map { list -> list.map { it.toNote() } }
+    }
 
-    /** 新建一条,返回它的 id(界面用它把这一条保持正面)。 */
-    suspend fun add(content: String): String {
+    /**
+     * 新建一条。
+     *
+     * [createdAtMillis] 是**创建时间**(点 "+" 冒出气泡的那一刻),由界面传进来;
+     * 保存时间在这里取当前时刻,两者刻意分开。
+     *
+     * 返回这条记事的 id(界面用它把这一条保持正面)。
+     */
+    suspend fun add(content: String, createdAtMillis: Long): String {
         val entity = NoteEntity(
             id = UUID.randomUUID().toString(),
             content = content,
-            createdAt = System.currentTimeMillis(),
+            createdAt = createdAtMillis,
+            savedAt = System.currentTimeMillis(),
         )
         dao.upsert(entity)
         return entity.id

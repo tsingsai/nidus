@@ -37,6 +37,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 private val WEEKDAY_CN: Map<DayOfWeek, String> = mapOf(
     DayOfWeek.MONDAY to "周一",
@@ -49,18 +51,26 @@ private val WEEKDAY_CN: Map<DayOfWeek, String> = mapOf(
 )
 
 /**
- * 日视图(今天)。
+ * 某一天的视图。
  *
- * 数据来自 [NoteRepository](落在 SQLite 里),关掉 App 再打开内容还在。
+ * [date] 由宿主决定:
+ *   等于今天  —— 可写,右下角是 `+`
+ *   不是今天  —— 只读,右下角是 `今`;气泡直接显示正面(此时用户已通过验证,不再需要翻盖)
  *
- * [flipResetSignal] 每次变化时,所有气泡回到背面。由宿主在 App 切到后台时递增。
+ * [flipResetSignal] 每次变化时,所有气泡回到背面(只对今天有效)。
  */
 @Composable
-fun DayScreen(flipResetSignal: Int) {
+fun DayScreen(
+    date: LocalDate,
+    flipResetSignal: Int,
+    onJumpToToday: () -> Unit,
+) {
+    val isToday = date == LocalDate.now()
+
     val context = LocalContext.current
     val repository = remember { NoteRepository(context) }
-    // 固定住 Flow 实例,避免每次重组都重新订阅数据库
-    val notesFlow = remember { repository.observeAll() }
+    // 换日期就换数据源;remember(date) 保证不会每次重组都重新订阅
+    val notesFlow = remember(date) { repository.observeDay(date) }
     val notes by notesFlow.collectAsState(initial = emptyList())
 
     val scope = rememberCoroutineScope()
@@ -71,36 +81,68 @@ fun DayScreen(flipResetSignal: Int) {
     var editing by remember { mutableStateOf(false) }
     var draftText by remember { mutableStateOf("") }
 
-    /** 每开一个新草稿 +1。用它做编辑器的 key,让编辑器重建,从而重新获取焦点。 */
-    var draftSeq by remember { mutableStateOf(0) }
+    /**
+     * 当前草稿**开始写**的时刻。点 "+" 时记下,之后不再变。
+     * 它才是这条记事的"创建时间";点「完成」那一刻是"保存时间"。
+     */
+    var draftStartedAt by remember { mutableStateOf(LocalDateTime.now()) }
+
+    /** 把 "某时刻" 转成数据库用的毫秒时间戳。 */
+    fun LocalDateTime.toMillis(): Long =
+        atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     /**
-     * 结束当前草稿:有内容就落成一条记事,空草稿什么也不留。
-     * [clearFocus] 为 false 时不主动清焦点——用于"保存后立刻开新草稿"的场景。
+     * 结算一条记事:内容非空就写库,返回它的 id(界面用它保持正面)。
+     * 空草稿什么也不留。
      */
-    val finishDraft: (Boolean) -> Unit = { clearFocus ->
+    fun saveDraft(content: String, startedAt: LocalDateTime) {
+        if (content.isEmpty()) return
+        scope.launch {
+            val id = repository.add(content, startedAt.toMillis())
+            flippedIds.value = flippedIds.value + id
+        }
+    }
+
+    /** 结束当前草稿(「完成」和「返回」走这里):编辑器会被销毁。 */
+    fun finishDraft(clearFocus: Boolean) {
+        if (!editing) return
+        val text = draftText.trim()
+        val startedAt = draftStartedAt
+        editing = false
+        draftText = ""
+        saveDraft(text, startedAt)
+        if (clearFocus) {
+            focusManager.clearFocus()
+        }
+    }
+
+    /**
+     * 点 "+" 的处理。
+     *
+     * **关键:编辑器不销毁、不重建。** 只是清空内容、换成新的开始时间。
+     * 原因:如果在这里销毁重建,同一格会先显示新时间、随后旧记事才从数据库异步插到上方,
+     * 看起来就是"这一行的时间在闪"。原地更新就不会有这一下。
+     */
+    fun startNewDraft() {
+        val text = draftText.trim()
+        val startedAt = draftStartedAt
         if (editing) {
-            val text = draftText.trim()
-            editing = false
+            // 先把正在写的这条结算掉(空的话什么也不存)
+            saveDraft(text, startedAt)
+            // 再原地换成一条新的
             draftText = ""
-            if (text.isNotEmpty()) {
-                scope.launch {
-                    val id = repository.add(text)
-                    // 刚写的那条保持正面
-                    flippedIds.value = flippedIds.value + id
-                }
-            }
-            if (clearFocus) {
-                focusManager.clearFocus()
-            }
+            draftStartedAt = LocalDateTime.now()
+        } else {
+            draftStartedAt = LocalDateTime.now()
+            editing = true
         }
     }
 
     // 编辑中按返回:保存并结束
     BackHandler(enabled = editing) { finishDraft(true) }
 
-    // 开新草稿后,等键盘弹出、布局变矮,再把编辑器滚到可见位置
-    LaunchedEffect(editing, draftSeq) {
+    // 开始编辑 / 新记事落库后,把编辑器滚到可见位置
+    LaunchedEffect(editing, notes.size) {
         if (editing) {
             delay(300)
             listState.animateScrollToItem(notes.size)
@@ -109,17 +151,14 @@ fun DayScreen(flipResetSignal: Int) {
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    // 正在写的那条先处理掉:有内容就保存,空的直接丢弃
-                    finishDraft(false)
-                    // 然后开一条新的,并让编辑器重建以重新获取焦点
-                    draftText = ""
-                    draftSeq += 1
-                    editing = true
-                },
-            ) {
-                Text(text = "+", fontSize = 26.sp)
+            if (isToday) {
+                FloatingActionButton(onClick = { startNewDraft() }) {
+                    Text(text = "+", fontSize = 26.sp)
+                }
+            } else {
+                FloatingActionButton(onClick = onJumpToToday) {
+                    Text(text = "今", fontSize = 16.sp)
+                }
             }
         },
     ) { innerPadding ->
@@ -128,7 +167,7 @@ fun DayScreen(flipResetSignal: Int) {
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            DayHeader()
+            DayHeader(date)
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -145,20 +184,25 @@ fun DayScreen(flipResetSignal: Int) {
                 items(items = notes, key = { it.id }) { note ->
                     NoteBubble(
                         note = note,
-                        flipped = flippedIds.value.contains(note.id),
+                        // 历史视图直接显示正面,不翻盖
+                        flipped = !isToday || flippedIds.value.contains(note.id),
                         onToggle = {
-                            flippedIds.value = if (flippedIds.value.contains(note.id)) {
-                                flippedIds.value - note.id
-                            } else {
-                                flippedIds.value + note.id
+                            if (isToday) {
+                                flippedIds.value = if (flippedIds.value.contains(note.id)) {
+                                    flippedIds.value - note.id
+                                } else {
+                                    flippedIds.value + note.id
+                                }
                             }
                         },
                     )
                 }
-                if (editing) {
-                    item(key = "editor-$draftSeq") {
+                if (isToday && editing) {
+                    // key 固定:编辑器始终是同一个,不会因 "+" 而重建
+                    item(key = "__editor__") {
                         NewNoteEditor(
                             text = draftText,
+                            startedAt = draftStartedAt,
                             onTextChange = { draftText = it },
                             onCommit = { finishDraft(true) },
                         )
@@ -170,14 +214,18 @@ fun DayScreen(flipResetSignal: Int) {
 }
 
 @Composable
-private fun DayHeader() {
-    val today: LocalDate = LocalDate.now()
+private fun DayHeader(date: LocalDate) {
     val label = buildString {
-        append(today.monthValue)
+        // 不是今年,才显示年份,避免"11月5日"歧义
+        if (date.year != LocalDate.now().year) {
+            append(date.year)
+            append("年")
+        }
+        append(date.monthValue)
         append("月")
-        append(today.dayOfMonth)
+        append(date.dayOfMonth)
         append("日 ")
-        append(WEEKDAY_CN[today.dayOfWeek] ?: "")
+        append(WEEKDAY_CN[date.dayOfWeek] ?: "")
     }
 
     Column {

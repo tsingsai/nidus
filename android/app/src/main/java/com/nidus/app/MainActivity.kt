@@ -6,10 +6,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.nidus.app.ui.DayScreen
 import com.nidus.app.ui.theme.NidusTheme
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
 
@@ -25,7 +29,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             NidusTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    DayScreen(flipResetSignal = flipResetSignal.value)
+                    // 当前正在看哪一天。现在只有"今天"这一个入口;
+                    // 以后月视图点某天,就改这里的值。
+                    var currentDate by remember { mutableStateOf(LocalDate.now()) }
+
+                    DayScreen(
+                        date = currentDate,
+                        flipResetSignal = flipResetSignal.value,
+                        onJumpToToday = { currentDate = LocalDate.now() },
+                    )
                 }
             }
         }

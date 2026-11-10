@@ -14,9 +14,16 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface NoteDao {
 
-    /** 按创建时间正序(早的在前),和界面的排列规则一致。数据一变,收集方会自动收到新列表。 */
-    @Query("SELECT * FROM note ORDER BY created_at ASC")
-    fun observeAll(): Flow<List<NoteEntity>>
+    /**
+     * 取落在 [startMillis, endMillis) 区间内的记事,按创建时间正序。
+     * 用半开区间:含起点,不含终点。这样"某一天"就是 [当天 0:00, 次日 0:00)。
+     */
+    @Query(
+        "SELECT * FROM note " +
+            "WHERE created_at >= :startMillis AND created_at < :endMillis " +
+            "ORDER BY created_at ASC"
+    )
+    fun observeBetween(startMillis: Long, endMillis: Long): Flow<List<NoteEntity>>
 
     /** 主键相同的记录会被覆盖,所以同一个 id 重复写入不会产生两行。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)

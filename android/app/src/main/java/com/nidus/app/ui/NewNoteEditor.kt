@@ -35,12 +35,16 @@ private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:
  * 只负责"输入":显示输入框、自动获取焦点、有内容时提供「完成」。
  * 它不知道文字会被存到哪、变成什么。
  *
+ * [startedAt] 是这条记事开始写的时刻,由外部传入并**固定住**。
+ * 不能在这里取 now():那样每敲一个字都会重绘,显示的时间会跟着跳。
+ *
  * 注意:这里**不监听失焦**。曾经用它来提交,结果在"保存后立刻开新草稿"时,
  * 旧编辑器的失焦回调会把刚出现的新草稿又关掉。提交只由「完成」「返回」「+」触发。
  */
 @Composable
 fun NewNoteEditor(
     text: String,
+    startedAt: LocalDateTime,
     onTextChange: (String) -> Unit,
     onCommit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -60,7 +64,7 @@ fun NewNoteEditor(
     ) {
         Column(Modifier.fillMaxWidth()) {
             Text(
-                text = LocalDateTime.now().format(TIME_FORMATTER),
+                text = startedAt.format(TIME_FORMATTER),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

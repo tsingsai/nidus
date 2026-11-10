@@ -8,12 +8,16 @@ import androidx.room.RoomDatabase
 /**
  * 数据库本体。
  *
- * version = 1 表示当前是第 1 版表结构。以后加字段时,版本号 +1 并补一个 Migration。
+ * version = 2:新增 saved_at 列(创建时间与保存时间分开)。
  * exportSchema = false:不导出表结构快照文件,现阶段用不上。
+ *
+ * **破坏性迁移**:版本变化时直接清空重建,不写迁移脚本。
+ * 这是开发期的取舍——稳定版发布前,库里的都是测试数据。
+ * 发布前必须换成正规模移,否则用户升级会丢数据。
  */
 @Database(
     entities = [NoteEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class NidusDatabase : RoomDatabase() {
@@ -33,7 +37,10 @@ abstract class NidusDatabase : RoomDatabase() {
                     context.applicationContext,
                     NidusDatabase::class.java,
                     DB_NAME,
-                ).build().also { instance = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { instance = it }
             }
     }
 }
