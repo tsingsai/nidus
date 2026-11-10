@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,18 +24,37 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.nidus.app.ui.model.Note
+import java.time.Duration
 import java.time.format.DateTimeFormatter
 
-private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+/**
+ * 字数:非空白字符数。
+ *
+ * 用 Unicode 码点计,不是字节,也不是 UTF-16 单元 —— 这样汉字和英文都是 1 个字符。
+ * 空格、换行不算。
+ * 副作用:部分 emoji 由多个码点组成(如 👨‍👩‍👧),会被算成好几个字符。
+ */
+private fun charCount(text: String): Int {
+    var count = 0
+    var i = 0
+    while (i < text.length) {
+        val codePoint = text.codePointAt(i)
+        if (!Character.isWhitespace(codePoint)) count++
+        i += Character.charCount(codePoint)
+    }
+    return count
+}
 
 /**
  * 一条记事的气泡。
  *
  * 两种状态:
- *   背面(默认)—— 只显示创建时间和遮蔽标记,不显示正文
- *   正面        —— 显示创建时间和正文
+ *   背面(默认)—— 起止时间 + 字数 + 遮蔽标记,不显示正文
+ *   正面        —— 用时 + 正文
  *
- * 点击整个气泡切换状态,切换时沿 Y 轴翻转。
+ * 点击整个气泡切换状态,切换时上下翻转。
  */
 @Composable
 fun NoteBubble(
@@ -74,23 +94,33 @@ fun NoteBubble(
 
 @Composable
 private fun BackFace(note: Note) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = note.createdAt.format(TIME_FORMATTER),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // 两个时间之间空四个空格
+            text = note.createdAt.format(TIME_FORMATTER) +
+                "    " +
+                note.savedAt.format(TIME_FORMATTER),
+            style = MaterialTheme.typography.labelSmall,
+            color = muted,
         )
         Spacer(Modifier.weight(1f))
+        Text(
+            text = charCount(note.content).toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color = muted,
+        )
+        Spacer(Modifier.width(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             repeat(3) {
                 Box(
                     Modifier
                         .size(width = 16.dp, height = 11.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f))
+                        .background(muted.copy(alpha = 0.28f))
                 )
             }
         }
@@ -99,10 +129,12 @@ private fun BackFace(note: Note) {
 
 @Composable
 private fun FrontFace(note: Note) {
+    val seconds = Duration.between(note.createdAt, note.savedAt).seconds
+
     Column(Modifier.fillMaxWidth()) {
         Text(
-            text = note.createdAt.format(TIME_FORMATTER),
-            style = MaterialTheme.typography.labelMedium,
+            text = "思考已完成，用时 $seconds 秒",
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.size(6.dp))

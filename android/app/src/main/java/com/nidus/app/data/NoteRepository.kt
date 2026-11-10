@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.util.UUID
 
@@ -31,6 +32,16 @@ class NoteRepository(context: Context) {
         return dao.observeBetween(start, end).map { list -> list.map { it.toNote() } }
     }
 
+    /** 某个月里"有记事"的那些日期。月视图用它画黑点。 */
+    fun observeDatesInMonth(month: YearMonth): Flow<Set<LocalDate>> {
+        val zone = ZoneId.systemDefault()
+        val start = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return dao.observeBetween(start, end).map { list ->
+            list.map { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() }.toSet()
+        }
+    }
+
     /**
      * 新建一条。
      *
@@ -51,8 +62,12 @@ class NoteRepository(context: Context) {
     }
 }
 
-private fun NoteEntity.toNote(): Note = Note(
-    id = id,
-    createdAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAt), ZoneId.systemDefault()),
-    content = content,
-)
+private fun NoteEntity.toNote(): Note {
+    val zone = ZoneId.systemDefault()
+    return Note(
+        id = id,
+        createdAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAt), zone),
+        savedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(savedAt), zone),
+        content = content,
+    )
+}

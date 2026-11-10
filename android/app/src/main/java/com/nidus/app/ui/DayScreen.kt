@@ -1,6 +1,7 @@
 package com.nidus.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
@@ -63,6 +65,7 @@ private val WEEKDAY_CN: Map<DayOfWeek, String> = mapOf(
 fun DayScreen(
     date: LocalDate,
     flipResetSignal: Int,
+    onLongPressDate: () -> Unit,
     onJumpToToday: () -> Unit,
 ) {
     val isToday = date == LocalDate.now()
@@ -124,17 +127,29 @@ fun DayScreen(
      * 看起来就是"这一行的时间在闪"。原地更新就不会有这一下。
      */
     fun startNewDraft() {
-        val text = draftText.trim()
-        val startedAt = draftStartedAt
-        if (editing) {
-            // 先把正在写的这条结算掉(空的话什么也不存)
-            saveDraft(text, startedAt)
-            // 再原地换成一条新的
-            draftText = ""
-            draftStartedAt = LocalDateTime.now()
-        } else {
+        if (!editing) {
             draftStartedAt = LocalDateTime.now()
             editing = true
+            return
+        }
+
+        val text = draftText.trim()
+        val startedAt = draftStartedAt
+
+        if (text.isEmpty()) {
+            // 空草稿没有要落库的东西,直接换一个新的起点
+            draftStartedAt = LocalDateTime.now()
+            return
+        }
+
+        // 有内容:先写库,等这条记事真的出现在列表里,再清空编辑器、换时间。
+        // 如果先清空,编辑器会立刻变成新时间,而旧记事要几十毫秒后才从数据库插到上方,
+        // 看起来就是"这一行的时间原地闪了一下"。
+        scope.launch {
+            val id = repository.add(text, startedAt.toMillis())
+            flippedIds.value = flippedIds.value + id
+            draftText = ""
+            draftStartedAt = LocalDateTime.now()
         }
     }
 
@@ -167,7 +182,7 @@ fun DayScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            DayHeader(date)
+            DayHeader(date, onLongPressDate)
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -214,7 +229,7 @@ fun DayScreen(
 }
 
 @Composable
-private fun DayHeader(date: LocalDate) {
+private fun DayHeader(date: LocalDate, onLongPress: () -> Unit) {
     val label = buildString {
         // 不是今年,才显示年份,避免"11月5日"歧义
         if (date.year != LocalDate.now().year) {
@@ -238,6 +253,10 @@ private fun DayHeader(date: LocalDate) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.pointerInput(onLongPress) {
+                    // 长按日期:进入上一层级(月视图)。目前还没有指纹验证,后续补。
+                    detectTapGestures(onLongPress = { onLongPress() })
+                },
             )
             Spacer(Modifier.weight(1f))
             Text(
