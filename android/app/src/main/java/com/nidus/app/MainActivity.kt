@@ -12,10 +12,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.nidus.app.data.NidusDatabase
+import com.nidus.app.data.SeedData
 import com.nidus.app.ui.DayScreen
 import com.nidus.app.ui.MonthScreen
 import com.nidus.app.ui.YearScreen
 import com.nidus.app.ui.theme.NidusTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -33,6 +38,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // 开发期:库里一条记事都没有时,自动填一批测试数据。
+        // 破坏性迁移清空数据库后,靠它让月视图、年视图、编辑记录有东西可点。
+        // 正式发布前删掉这两行。
+        CoroutineScope(Dispatchers.IO).launch {
+            SeedData.seedIfEmpty(NidusDatabase.get(applicationContext))
+        }
+
         setContent {
             NidusTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {

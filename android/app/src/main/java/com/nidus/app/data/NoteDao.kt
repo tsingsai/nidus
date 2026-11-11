@@ -7,7 +7,7 @@ import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 对 note 表的读写入口。
+ * 对 note / note_edit 两张表的读写入口。
  *
  * 只声明"要什么",不写怎么实现 —— 具体代码由 Room 在编译时生成。
  */
@@ -32,4 +32,24 @@ interface NoteDao {
     /** 按 id 删除。现在是真的删;以后要回收站,就改成打标记。 */
     @Query("DELETE FROM note WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    /** 改正文并刷新保存时间,编辑次数 +1。 */
+    @Query(
+        "UPDATE note SET content = :content, saved_at = :savedAt, " +
+            "edit_count = edit_count + 1 WHERE id = :id"
+    )
+    suspend fun updateContent(id: String, content: String, savedAt: Long)
+
+    /** 有几条记事。用来判断要不要填测试数据。 */
+    @Query("SELECT COUNT(*) FROM note")
+    suspend fun count(): Int
+
+    // ---- 版本记录 ----
+
+    /** 某条记事的所有版本,按保存时间正序。 */
+    @Query("SELECT * FROM note_edit WHERE note_id = :noteId ORDER BY saved_at ASC")
+    fun observeEdits(noteId: String): Flow<List<NoteEditEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEdit(edit: NoteEditEntity)
 }

@@ -2,6 +2,7 @@ package com.nidus.app.data
 
 import android.content.Context
 import com.nidus.app.ui.model.Note
+import com.nidus.app.ui.model.NoteEdit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.Instant
@@ -14,7 +15,7 @@ import java.util.UUID
 /**
  * 界面唯一的数据入口。
  *
- * 界面只说"我要某一天的记事""帮我存一条",不关心底下是数据库还是别的。
+ * 界面只说"我要某一天的记事""帮我存一条""帮我改一条",不关心底下是数据库还是别的。
  * 以后加同步、加加密,改这一层即可,界面不用动。
  */
 class NoteRepository(context: Context) {
@@ -54,6 +55,10 @@ class NoteRepository(context: Context) {
         }
     }
 
+    /** 某条记事的所有版本,给「编辑记录」弹窗用。 */
+    fun observeEdits(noteId: String): Flow<List<NoteEdit>> =
+        dao.observeEdits(noteId).map { list -> list.map { it.toNoteEdit() } }
+
     /** 删除一条。现在是真删,没有回收站。 */
     suspend fun delete(id: String) {
         dao.deleteById(id)
@@ -64,18 +69,52 @@ class NoteRepository(context: Context) {
      *
      * [createdAtMillis] 是**创建时间**(点 "+" 冒出气泡的那一刻),由界面传进来;
      * 保存时间在这里取当前时刻,两者刻意分开。
+     * 同时写入第一版记录 —— 编辑记录弹窗里,第一页就是最初的样子。
      *
      * 返回这条记事的 id(界面用它把这一条保持正面)。
      */
     suspend fun add(content: String, createdAtMillis: Long): String {
-        val entity = NoteEntity(
-            id = UUID.randomUUID().toString(),
-            content = content,
-            createdAt = createdAtMillis,
-            savedAt = System.currentTimeMillis(),
+        val id = UUID.randomUUID().toString()
+        val savedAt = System.currentTimeMillis()
+        dao.upsert(
+            NoteEntity(
+                id = id,
+                content = content,
+                createdAt = createdAtMillis,
+                savedAt = savedAt,
+                editCount = 0,
+            )
         )
-        dao.upsert(entity)
-        return entity.id
+        dao.insertEdit(
+            NoteEditEntity(
+                id = UUID.randomUUID().toString(),
+                noteId = id,
+                content = content,
+                startedAt = createdAtMillis,
+                savedAt = savedAt,
+            )
+        )
+        return id
+    }
+
+    /**
+     * 改一条已保存的记事。
+     *
+     * [startedAtMillis] 是**这一次编辑开始**的时刻,由界面传进来;
+     * 保存时间在这里取当前时刻。同时追加一个版本。
+     */
+    suspend fun update(id: String, content: String, startedAtMillis: Long) {
+        val savedAt = System.currentTimeMillis()
+        dao.updateContent(id = id, content = content, savedAt = savedAt)
+        dao.insertEdit(
+            NoteEditEntity(
+                id = UUID.randomUUID().toString(),
+                noteId = id,
+                content = content,
+                startedAt = startedAtMillis,
+                savedAt = savedAt,
+            )
+        )
     }
 }
 
@@ -84,6 +123,17 @@ private fun NoteEntity.toNote(): Note {
     return Note(
         id = id,
         createdAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAt), zone),
+        savedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(savedAt), zone),
+        editCount = editCount,
+        content = content,
+    )
+}
+
+private fun NoteEditEntity.toNoteEdit(): NoteEdit {
+    val zone = ZoneId.systemDefault()
+    return NoteEdit(
+        id = id,
+        startedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(startedAt), zone),
         savedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(savedAt), zone),
         content = content,
     )

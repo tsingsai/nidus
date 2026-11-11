@@ -8,7 +8,7 @@ import androidx.room.RoomDatabase
 /**
  * 数据库本体。
  *
- * version = 2:新增 saved_at 列(创建时间与保存时间分开)。
+ * version = 3:新增 note_edit 表(每次保存都留一个版本),note 表新增 edit_count 列。
  * exportSchema = false:不导出表结构快照文件,现阶段用不上。
  *
  * **破坏性迁移**:版本变化时直接清空重建,不写迁移脚本。
@@ -16,8 +16,8 @@ import androidx.room.RoomDatabase
  * 发布前必须换成正规模移,否则用户升级会丢数据。
  */
 @Database(
-    entities = [NoteEntity::class],
-    version = 2,
+    entities = [NoteEntity::class, NoteEditEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class NidusDatabase : RoomDatabase() {
