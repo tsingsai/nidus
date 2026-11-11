@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,9 +17,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -160,6 +165,21 @@ fun DayScreen(
         }
     }
 
+    /**
+     * 长按 `+` / `今`:当前这一天所有气泡统一翻一次面。
+     *
+     * 判断依据是**当前状态**,不是"第几次":
+     *   只要有一条是正面 → 全部压回背面
+     *   全部是背面     → 全部翻开
+     */
+    fun flipAll() {
+        flippedIds.value = if (flippedIds.value.isEmpty()) {
+            notes.map { it.id }.toSet()
+        } else {
+            emptySet()
+        }
+    }
+
     fun closeRing() {
         ringNoteId = null
         ringSector = null
@@ -211,17 +231,36 @@ fun DayScreen(
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             floatingActionButton = {
-                if (isToday) {
-                    FloatingActionButton(
-                        modifier = Modifier.alpha(if (ringNoteId != null) 0.32f else 1f),
-                        onClick = { startNewDraft() },
-                    ) {
-                        Text(text = "+", fontSize = 26.sp)
-                    }
-                } else {
-                    FloatingActionButton(onClick = onJumpToToday) {
-                        Text(text = "今", fontSize = 16.sp)
-                    }
+                // 不用 FloatingActionButton,是因为它自带点击、不方便再挂长按
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .shadow(6.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .alpha(if (ringNoteId != null) 0.32f else 1f)
+                        .pointerInput(isToday) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (ringNoteId == null) {
+                                        if (isToday) startNewDraft() else onJumpToToday()
+                                    }
+                                },
+                                // 长按:先震动,再把这一天的气泡统一翻一次面
+                                onLongPress = {
+                                    vibrator?.vibrate(
+                                        VibrationEffect.createOneShot(80, 255)
+                                    )
+                                    flipAll()
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isToday) "+" else "今",
+                        fontSize = if (isToday) 26.sp else 16.sp,
+                    )
                 }
             },
         ) { innerPadding ->
@@ -259,20 +298,18 @@ fun DayScreen(
                     items(items = notes, key = { it.id }) { note ->
                         NoteBubble(
                             note = note,
-                            // 历史视图直接显示正面,不翻盖
-                            flipped = !isToday || flippedIds.value.contains(note.id),
+                            // 默认背面;点过或长按批量翻过的才是正面
+                            flipped = flippedIds.value.contains(note.id),
                             highlighted = ringNoteId == note.id,
                             dimmed = ringNoteId != null && ringNoteId != note.id,
                             onToggle = {
                                 if (ringNoteId == null) {
-                                    if (isToday) {
-                                        flippedIds.value =
-                                            if (flippedIds.value.contains(note.id)) {
-                                                flippedIds.value - note.id
-                                            } else {
-                                                flippedIds.value + note.id
-                                            }
-                                    }
+                                    flippedIds.value =
+                                        if (flippedIds.value.contains(note.id)) {
+                                            flippedIds.value - note.id
+                                        } else {
+                                            flippedIds.value + note.id
+                                        }
                                 } else {
                                     closeRing()
                                 }
