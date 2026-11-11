@@ -58,14 +58,16 @@ fun sectorAt(position: Offset, center: Offset, innerPx: Float, outerPx: Float): 
 /**
  * 圆环菜单本身。只负责"画",不处理手势,也不知道每个扇区做什么。
  *
- * [center] 是圆心(屏幕坐标),[selected] 是高亮的那一块,
- * [exportUpgraded] 为 true 时「复制」会显示成「导出」。
+ * [center] 是圆心(屏幕坐标),[selected] 是高亮的那一块。
+ * [upgraded] 为 true 时显示二级动作:「复制 → 导出」「编辑 → 删除」。
+ * [editEnabled] 为 false 时(历史视图),「编辑」显示成灰色。
  */
 @Composable
 fun NoteRingMenu(
     center: Offset,
     selected: RingSector?,
-    exportUpgraded: Boolean,
+    upgraded: Boolean,
+    editEnabled: Boolean,
 ) {
     val density = LocalDensity.current
     val innerPx = with(density) { RingSize.innerRadius.toPx() }
@@ -108,16 +110,18 @@ fun NoteRingMenu(
         val midRadius = (innerPx + outerPx) / 2f
         val labels = listOf(
             Triple(RingSector.UP, "倒计时", Offset(0f, -midRadius)),
-            Triple(RingSector.RIGHT, "删除", Offset(midRadius, 0f)),
+            Triple(RingSector.RIGHT, if (upgraded) "删除" else "编辑", Offset(midRadius, 0f)),
             Triple(RingSector.DOWN, "待办", Offset(0f, midRadius)),
-            Triple(
-                RingSector.LEFT,
-                if (exportUpgraded) "导出" else "复制",
-                Offset(-midRadius, 0f),
-            ),
+            Triple(RingSector.LEFT, if (upgraded) "导出" else "复制", Offset(-midRadius, 0f)),
         )
-        labels.forEach { (_, text, offset) ->
-            val layout = textMeasurer.measure(AnnotatedString(text), labelStyle)
+        labels.forEach { (sector, text, offset) ->
+            // 历史视图里「编辑」用不了,画淡一点,表示"这里有东西,但这条不能编辑"
+            val style = if (sector == RingSector.RIGHT && !editEnabled && !upgraded) {
+                labelStyle.copy(color = labelStyle.color.copy(alpha = 0.35f))
+            } else {
+                labelStyle
+            }
+            val layout = textMeasurer.measure(AnnotatedString(text), style)
             drawText(
                 textLayoutResult = layout,
                 topLeft = Offset(

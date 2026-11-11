@@ -17,12 +17,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -51,6 +56,19 @@ fun NewNoteEditor(
 ) {
     val focusRequester = remember { FocusRequester() }
 
+    // 用 TextFieldValue 而不是纯 String,是为了控制光标位置:
+    // 进入编辑旧记事时,光标要落在正文末尾,而不是开头。
+    var fieldValue by remember {
+        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+    }
+
+    // 外部换了文本(比如从背面翻到编辑、或换了一条记事)
+    LaunchedEffect(text) {
+        if (fieldValue.text != text) {
+            fieldValue = TextFieldValue(text, TextRange(text.length))
+        }
+    }
+
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
     }
@@ -65,13 +83,16 @@ fun NewNoteEditor(
         Column(Modifier.fillMaxWidth()) {
             Text(
                 text = startedAt.format(TIME_FORMATTER),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.size(6.dp))
             BasicTextField(
-                value = text,
-                onValueChange = onTextChange,
+                value = fieldValue,
+                onValueChange = { newValue ->
+                    fieldValue = newValue
+                    onTextChange(newValue.text)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -80,7 +101,7 @@ fun NewNoteEditor(
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox = { innerTextField ->
-                    if (text.isEmpty()) {
+                    if (fieldValue.text.isEmpty()) {
                         Text(
                             text = "写点什么…",
                             style = MaterialTheme.typography.bodyLarge,
@@ -91,7 +112,7 @@ fun NewNoteEditor(
                 },
             )
             // 空草稿没什么可完成的,不显示
-            if (text.isNotBlank()) {
+            if (fieldValue.text.isNotBlank()) {
                 Spacer(Modifier.size(2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -49,7 +49,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nidus.app.data.NoteRepository
+import com.nidus.app.ui.model.Note
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -105,7 +107,21 @@ fun DayScreen(
     var ringNoteId by remember { mutableStateOf<String?>(null) }
     var ringCenter by remember { mutableStateOf(Offset.Zero) }
     var ringSector by remember { mutableStateOf<RingSector?>(null) }
-    var exportUpgraded by remember { mutableStateOf(false) }
+
+    /** 手指在左 / 右扇区停够了,动作升级:复制→导出、编辑→删除。 */
+    var ringUpgraded by remember { mutableStateOf(false) }
+
+    // ---- 编辑已保存记事的状态 ----
+    var editingNoteId by remember { mutableStateOf<String?>(null) }
+    var editText by remember { mutableStateOf("") }
+    var editStartedAt by remember { mutableStateOf(LocalDateTime.now()) }
+
+    // ---- 编辑记录弹窗:非空时显示 ----
+    var historyNoteId by remember { mutableStateOf<String?>(null) }
+    val historyEdits by remember(historyNoteId) {
+        val id = historyNoteId
+        if (id == null) flowOf(emptyList()) else repository.observeEdits(id)
+    }.collectAsState(initial = emptyList())
 
     val density = LocalDensity.current
     val innerPx = with(density) { RingSize.innerRadius.toPx() }
@@ -145,7 +161,7 @@ fun DayScreen(
      * 有内容时先等落库完成,再清空——否则旧记事会晚一步才出现在上方。
      */
     fun startNewDraft() {
-        if (ringNoteId != null) return
+        if (ringNoteId != null || editingNoteId != null) return
         if (!editing) {
             draftStartedAt = LocalDateTime.now()
             editing = true
@@ -162,6 +178,34 @@ fun DayScreen(
             flippedIds.value = flippedIds.value + id
             draftText = ""
             draftStartedAt = LocalDateTime.now()
+        }
+    }
+
+    /** 进入编辑:把这条气泡原地换成输入框,内容预填。 */
+    fun startEdit(note: Note) {
+        editingNoteId = note.id
+        editText = note.content
+        // 这一次编辑的开始时刻,写完落库时作为这一版的起点
+        editStartedAt = LocalDateTime.now()
+    }
+
+    /**
+     * 结束编辑。
+     * 内容为空 = 放弃这次修改,不写库(和"空草稿不留痕"一致)。
+     */
+    fun commitEdit() {
+        val id = editingNoteId ?: return
+        val text = editText.trim()
+        val startedAt = editStartedAt
+        editingNoteId = null
+        editText = ""
+        if (text.isEmpty()) {
+            focusManager.clearFocus()
+            return
+        }
+        scope.launch {
+            repository.update(id, text, startedAt.toMillis())
+            focusManager.clearFocus()
         }
     }
 
@@ -183,41 +227,56 @@ fun DayScreen(
     fun closeRing() {
         ringNoteId = null
         ringSector = null
-        exportUpgraded = false
+        ringUpgraded = false
     }
 
     /** 松手:按选中的扇区执行动作。 */
     fun commitRing() {
         val noteId = ringNoteId
         val sector = ringSector
-        val upgraded = exportUpgraded
+        val upgraded = ringUpgraded
         closeRing()
         if (noteId == null || sector == null) return
         val target = notes.firstOrNull { it.id == noteId } ?: return
         when (sector) {
-            RingSector.RIGHT -> scope.launch { repository.delete(noteId) }
-            RingSector.LEFT -> if (upgraded) {
-                // 导出界面还没做
+            // 右:一级「编辑」,停住升级为「删除」。历史视图不能编辑,只有停住能删
+            RingSector.RIGHT -> if (upgraded) {
+                scope.launch { repository.delete(noteId) }
             } else {
+                // 已经有输入框开着(改旧记事或写新草稿)时不切换目标,免得同时出现两个编辑框
+                if (isToday && editingNoteId == null && !editing) startEdit(target)
+            }
+            // 左:一级「复制」,停住升级为「导出」(导出界面还没做)
+            RingSector.LEFT -> if (!upgraded) {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
             }
-            // 待办、倒计时还没做
+            // 上「倒计时」、下「待办」还没做
             RingSector.UP, RingSector.DOWN -> Unit
         }
     }
 
-    // 编辑中按返回:保存并结束
+    // 编辑中按返回:新建草稿是保存,编辑已保存的记事也是保存
     BackHandler(enabled = editing) { finishDraft(true) }
+    BackHandler(enabled = editingNoteId != null) { commitEdit() }
 
-    // 停在「复制」上够久 → 升级为「导出」
+    // 停在左 / 右扇区够久 → 动作升级
     LaunchedEffect(ringSector, ringNoteId) {
-        if (ringNoteId != null && ringSector == RingSector.LEFT) {
+        val sector = ringSector
+        val upgradable = sector == RingSector.LEFT || sector == RingSector.RIGHT
+        if (ringNoteId != null && upgradable) {
             delay(500)
-            exportUpgraded = true
+            ringUpgraded = true
             vibrator?.vibrate(
                 VibrationEffect.createOneShot(80, 255)
             )
         }
+    }
+
+    // 切到后台再回来:编辑记录弹窗和圆环都收起来。
+    // 正在写的内容(草稿、正在改的记事)不动 —— 那是有可能丢东西的状态,关掉等于惩罚用户。
+    LaunchedEffect(flipResetSignal) {
+        historyNoteId = null
+        closeRing()
     }
 
     // 开始编辑 / 新记事落库后,把编辑器滚到可见位置
@@ -225,6 +284,16 @@ fun DayScreen(
         if (editing) {
             delay(300)
             listState.animateScrollToItem(notes.size)
+        }
+    }
+
+    // 点「编辑」后,把那条滚到可见位置
+    LaunchedEffect(editingNoteId, notes.size) {
+        val id = editingNoteId ?: return@LaunchedEffect
+        val index = notes.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            delay(300)
+            listState.animateScrollToItem(index)
         }
     }
 
@@ -296,47 +365,63 @@ fun DayScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(items = notes, key = { it.id }) { note ->
-                        NoteBubble(
-                            note = note,
-                            // 默认背面;点过或长按批量翻过的才是正面
-                            flipped = flippedIds.value.contains(note.id),
-                            highlighted = ringNoteId == note.id,
-                            dimmed = ringNoteId != null && ringNoteId != note.id,
-                            onToggle = {
-                                if (ringNoteId == null) {
-                                    flippedIds.value =
-                                        if (flippedIds.value.contains(note.id)) {
-                                            flippedIds.value - note.id
-                                        } else {
-                                            flippedIds.value + note.id
-                                        }
-                                } else {
-                                    closeRing()
-                                }
-                            },
-                            onRingStart = { position ->
-                                // 编辑途中也允许开圆环(复制很有用)
-                                if (isToday) {
+                        if (note.id == editingNoteId) {
+                            // 编辑态:整条气泡换成输入框,内容预填
+                            NewNoteEditor(
+                                text = editText,
+                                startedAt = editStartedAt,
+                                onTextChange = { editText = it },
+                                onCommit = { commitEdit() },
+                            )
+                        } else {
+                            NoteBubble(
+                                note = note,
+                                // 默认背面;点过或长按批量翻过的才是正面
+                                flipped = flippedIds.value.contains(note.id),
+                                highlighted = ringNoteId == note.id,
+                                dimmed = ringNoteId != null && ringNoteId != note.id,
+                                onToggle = {
+                                    // 正在写的时候也能翻别的气泡 —— 方便参考旧内容
+                                    if (ringNoteId == null) {
+                                        flippedIds.value =
+                                            if (flippedIds.value.contains(note.id)) {
+                                                flippedIds.value - note.id
+                                            } else {
+                                                flippedIds.value + note.id
+                                            }
+                                    } else {
+                                        closeRing()
+                                    }
+                                },
+                                onRingStart = { position ->
+                                    // 今天和历史都能开圆环;写东西的时候也允许(复制要用)
                                     ringNoteId = note.id
                                     ringCenter = position
                                     ringSector = null
-                                    exportUpgraded = false
-                                }
-                            },
-                            onRingMove = { position ->
-                                if (ringNoteId == note.id) {
-                                    val next = sectorAt(position, ringCenter, innerPx, outerPx)
-                                    if (next != ringSector) {
-                                        ringSector = next
-                                        if (next != RingSector.LEFT) {
-                                            exportUpgraded = false
+                                    ringUpgraded = false
+                                },
+                                onRingMove = { position ->
+                                    if (ringNoteId == note.id) {
+                                        val next = sectorAt(position, ringCenter, innerPx, outerPx)
+                                        if (next != ringSector) {
+                                            ringSector = next
+                                            // 换了扇区就取消"停住升级"的状态,重新计时
+                                            if (next != RingSector.LEFT && next != RingSector.RIGHT) {
+                                                ringUpgraded = false
+                                            }
                                         }
                                     }
-                                }
-                            },
-                            onRingEnd = { commitRing() },
-                            onRingCancel = { closeRing() },
-                        )
+                                },
+                                onRingEnd = { commitRing() },
+                                onRingCancel = { closeRing() },
+                                // 长按背面:打开这条记事的编辑记录
+                                onLongPressBack = {
+                                    if (ringNoteId == null) {
+                                        historyNoteId = note.id
+                                    }
+                                },
+                            )
+                        }
                     }
                     if (isToday && editing) {
                         // key 固定:编辑器始终是同一个,不会因 "+" 而重建
@@ -358,7 +443,17 @@ fun DayScreen(
             NoteRingMenu(
                 center = ringCenter,
                 selected = ringSector,
-                exportUpgraded = exportUpgraded,
+                upgraded = ringUpgraded,
+                // 「编辑」不可用的三种情况:历史视图;正在改另一条;正在写新草稿
+                editEnabled = isToday && editingNoteId == null && !editing,
+            )
+        }
+
+        // 编辑记录弹窗
+        if (historyNoteId != null) {
+            NoteEditHistoryDialog(
+                edits = historyEdits,
+                onDismiss = { historyNoteId = null },
             )
         }
     }

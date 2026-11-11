@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -92,6 +93,7 @@ fun NoteBubble(
     onRingMove: (Offset) -> Unit,
     onRingEnd: () -> Unit,
     onRingCancel: () -> Unit,
+    onLongPressBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val rotation: Float by animateFloatAsState(
@@ -127,6 +129,7 @@ fun NoteBubble(
     val currentOnRingMove by rememberUpdatedState(onRingMove)
     val currentOnRingEnd by rememberUpdatedState(onRingEnd)
     val currentOnRingCancel by rememberUpdatedState(onRingCancel)
+    val currentOnLongPressBack by rememberUpdatedState(onLongPressBack)
     val currentFlipped by rememberUpdatedState(flipped)
 
     // 触发区的两条界限:按**真实字号**量出来,不写死 dp。
@@ -179,12 +182,16 @@ fun NoteBubble(
                 var active = false
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
-                        val rightPx = size.width - bandRightInsetPx
-                        // 三条同时满足才认:落在带子里、且这条是正面
-                        active = offset.x >= bandLeftPx &&
-                            offset.x <= rightPx &&
-                            currentFlipped
-                        if (active) currentOnRingStart(toRoot(offset))
+                        if (currentFlipped) {
+                            // 正面:只有两条界限之间那段算触发区,长按出圆环
+                            val rightPx = size.width - bandRightInsetPx
+                            active = offset.x >= bandLeftPx && offset.x <= rightPx
+                            if (active) currentOnRingStart(toRoot(offset))
+                        } else {
+                            // 背面:整条气泡都能长按,打开编辑记录
+                            active = false
+                            currentOnLongPressBack()
+                        }
                     },
                     onDrag = { change, _ ->
                         if (active) currentOnRingMove(toRoot(change.position))
@@ -215,18 +222,49 @@ fun NoteBubble(
 @Composable
 private fun BackFace(note: Note) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelStyle = MaterialTheme.typography.labelSmall
+
+    // 数字开等宽(tnum),否则"15:11:08"和"20:49:22"宽度不同,列就对齐不了
+    val timeStyle = remember(labelStyle) {
+        labelStyle.copy(fontFeatureSettings = "tnum")
+    }
+
+    val timeColumn = remember(measurer, timeStyle, density) {
+        with(density) {
+            measurer.measure(AnnotatedString("00:00:00"), timeStyle).size.width.toDp()
+        }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            // 两个时间之间空四个空格
-            text = note.createdAt.format(TIME_FORMATTER) +
-                "    " +
-                note.savedAt.format(TIME_FORMATTER),
-            style = MaterialTheme.typography.labelSmall,
+            text = note.createdAt.format(TIME_FORMATTER),
+            style = timeStyle,
+            color = muted,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.width(timeColumn),
+        )
+        // 间隔固定,不依赖空格宽度,这样每条记事的保存时间都在同一竖线上
+        Spacer(Modifier.size(12.dp))
+        Text(
+            text = note.savedAt.format(TIME_FORMATTER),
+            style = timeStyle,
             color = muted,
         )
+        if (note.editCount > 0) {
+            Spacer(Modifier.size(8.dp))
+            // 显示的是**改过几次**。没改过不显示,改 1 次就是 ×1。
+            Text(
+                text = "×${note.editCount}",
+                style = labelStyle,
+                color = muted,
+            )
+        }
         Spacer(Modifier.weight(1f))
         Text(
             text = charCount(note.content).toString(),
@@ -238,7 +276,7 @@ private fun BackFace(note: Note) {
             repeat(3) {
                 Box(
                     Modifier
-                        .size(width = 16.dp, height = 11.dp)
+                        .size(width = BLOCK_WIDTH, height = BLOCK_HEIGHT)
                         .clip(RoundedCornerShape(3.dp))
                         .background(muted.copy(alpha = 0.28f))
                 )
