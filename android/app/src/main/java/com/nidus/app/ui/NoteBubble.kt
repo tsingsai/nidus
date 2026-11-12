@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -35,6 +37,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nidus.app.ui.model.Note
 import java.time.Duration
@@ -94,6 +97,8 @@ fun NoteBubble(
     onRingEnd: () -> Unit,
     onRingCancel: () -> Unit,
     onLongPressBack: () -> Unit,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val rotation: Float by animateFloatAsState(
@@ -213,7 +218,11 @@ fun NoteBubble(
             BackFace(note)
         } else {
             Box(Modifier.graphicsLayer { rotationX = 180f }) {
-                FrontFace(note)
+                FrontFace(
+                    note = note,
+                    expanded = expanded,
+                    onToggleExpand = onToggleExpand,
+                )
             }
         }
     }
@@ -286,20 +295,54 @@ private fun BackFace(note: Note) {
 }
 
 @Composable
-private fun FrontFace(note: Note) {
+private fun FrontFace(
+    note: Note,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+) {
     val seconds = Duration.between(note.createdAt, note.savedAt).seconds
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+
+    // 这段正文是不是超过两行(排完版才知道,所以靠 hasVisualOverflow 判断)
+    var hasOverflow by remember(note.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth()) {
         Text(
             text = "思考已完成，用时 $seconds 秒",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = muted,
         )
         Spacer(Modifier.size(6.dp))
         Text(
             text = note.content,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = if (expanded) Int.MAX_VALUE else 2,
+            // 省略号表示"还有内容没显示完",胶囊表示"点我" —— 两件事,不重复
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                // 被截断过 = 原文两行装不下。展开时不要更新,否则收起后标记会消失
+                if (!expanded) hasOverflow = result.hasVisualOverflow
+            },
         )
+        if (hasOverflow) {
+            Spacer(Modifier.size(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                // 小胶囊:淡底 + 超出文字的点击范围,免得难点
+                Text(
+                    text = if (expanded) "收起" else "展开",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onToggleExpand)
+                        .background(muted.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
     }
 }

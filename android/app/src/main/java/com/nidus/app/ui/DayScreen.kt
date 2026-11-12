@@ -97,6 +97,8 @@ fun DayScreen(
     val listState = rememberLazyListState()
 
     val flippedIds = remember(flipResetSignal) { mutableStateOf<Set<String>>(emptySet()) }
+    /** 哪些记事的正文是展开的。放在这里而不是气泡内部,因为列表滚动时气泡会被回收。 */
+    val expandedIds = remember(flipResetSignal) { mutableStateOf<Set<String>>(emptySet()) }
     var editing by remember { mutableStateOf(false) }
     var draftText by remember { mutableStateOf("") }
 
@@ -136,7 +138,7 @@ fun DayScreen(
 
     /** 结算一条记事:内容非空就写库。空草稿什么也不留。 */
     fun saveDraft(content: String, startedAt: LocalDateTime) {
-        if (content.isEmpty()) return
+        if (content.isBlank()) return
         scope.launch {
             val id = repository.add(content, startedAt.toMillis())
             flippedIds.value = flippedIds.value + id
@@ -146,7 +148,8 @@ fun DayScreen(
     /** 结束当前草稿(「完成」和「返回」走这里):编辑器会被销毁。 */
     fun finishDraft(clearFocus: Boolean) {
         if (!editing) return
-        val text = draftText.trim()
+        // 只去掉末尾空白:行首的空格是排版,要留着
+        val text = draftText.trimEnd()
         val startedAt = draftStartedAt
         editing = false
         draftText = ""
@@ -167,9 +170,9 @@ fun DayScreen(
             editing = true
             return
         }
-        val text = draftText.trim()
+        val text = draftText.trimEnd()
         val startedAt = draftStartedAt
-        if (text.isEmpty()) {
+        if (text.isBlank()) {
             draftStartedAt = LocalDateTime.now()
             return
         }
@@ -195,11 +198,11 @@ fun DayScreen(
      */
     fun commitEdit() {
         val id = editingNoteId ?: return
-        val text = editText.trim()
+        val text = editText.trimEnd()
         val startedAt = editStartedAt
         editingNoteId = null
         editText = ""
-        if (text.isEmpty()) {
+        if (text.isBlank()) {
             focusManager.clearFocus()
             return
         }
@@ -419,6 +422,15 @@ fun DayScreen(
                                     if (ringNoteId == null) {
                                         historyNoteId = note.id
                                     }
+                                },
+                                expanded = expandedIds.value.contains(note.id),
+                                onToggleExpand = {
+                                    expandedIds.value =
+                                        if (expandedIds.value.contains(note.id)) {
+                                            expandedIds.value - note.id
+                                        } else {
+                                            expandedIds.value + note.id
+                                        }
                                 },
                             )
                         }
