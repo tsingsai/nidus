@@ -4,16 +4,19 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 /**
  * 数据库本体。
  *
- * version = 3:新增 note_edit 表(每次保存都留一个版本),note 表新增 edit_count 列。
- * exportSchema = false:不导出表结构快照文件,现阶段用不上。
+ * **整库加密**:用 SQLCipher 打开,口令由 [DbKey] 提供(Keystore 保护)。
+ * 文件被拷走也只能看到密文。
  *
- * **破坏性迁移**:版本变化时直接清空重建,不写迁移脚本。
- * 这是开发期的取舍——稳定版发布前,库里的都是测试数据。
- * 发布前必须换成正规模移,否则用户升级会丢数据。
+ * 库名是 `nidus_enc.db` —— 和以前的明文库 `nidus.db` 分开。
+ * 旧文件留在原处不读,里面是测试数据,需要时手动删。
+ *
+ * version = 3:note_edit 表 + note 的 edit_count 列。
+ * **破坏性迁移**:版本变化时清空重建,不写迁移脚本。发布前必须换成正规模移。
  */
 @Database(
     entities = [NoteEntity::class, NoteEditEntity::class],
@@ -25,7 +28,12 @@ abstract class NidusDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
 
     companion object {
-        private const val DB_NAME = "nidus.db"
+        private const val DB_NAME = "nidus_enc.db"
+
+        // SQLCipher 的 native 库必须在使用前手动加载,否则会在开库时抛 UnsatisfiedLinkError
+        init {
+            System.loadLibrary("sqlcipher")
+        }
 
         @Volatile
         private var instance: NidusDatabase? = null
@@ -38,6 +46,9 @@ abstract class NidusDatabase : RoomDatabase() {
                     NidusDatabase::class.java,
                     DB_NAME,
                 )
+                    .openHelperFactory(
+                        SupportOpenHelperFactory(DbKey.passphrase(context))
+                    )
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }
