@@ -2,6 +2,7 @@ package com.nidus.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.activity.compose.BackHandler
@@ -88,6 +89,13 @@ fun DayScreen(
     onLongPressDate: () -> Unit,
     onJumpToToday: () -> Unit,
     onRequestExport: (String) -> Unit,
+    /** 用户选好、但还没输口令的备份文件;非空时弹口令框。 */
+    pendingRestoreFile: Uri?,
+    /** 上一次恢复失败的原因;非空时显示在口令框里,窗口不关。 */
+    restoreError: String?,
+    onPickRestoreFile: () -> Unit,
+    onRestoreConfirmed: (Uri, String) -> Unit,
+    onRestoreCancelled: () -> Unit,
 ) {
     val isToday = date == LocalDate.now()
 
@@ -142,6 +150,22 @@ fun DayScreen(
             subtitle = "验证指纹后导出全部记事",
             onSuccess = { showExportDialog = true },
             onFail = { /* 取消就什么都不做 */ },
+        )
+    }
+
+    /** 恢复:先验证指纹,再去选文件;选完文件才问口令。 */
+    fun requestRestore() {
+        val activity = context.findFragmentActivity()
+        if (activity == null || !canUseBiometric(context)) {
+            onPickRestoreFile()
+            return
+        }
+        promptBiometric(
+            activity = activity,
+            title = "恢复备份",
+            subtitle = "验证指纹后选择备份文件",
+            onSuccess = { onPickRestoreFile() },
+            onFail = { },
         )
     }
 
@@ -373,7 +397,7 @@ fun DayScreen(
                 DayHeader(
                     date = date,
                     onExportAll = { requestExport() },
-                    onRestore = { /* TODO: 恢复,下一步实现 */ },
+                    onRestore = { requestRestore() },
                     // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
                     onLongPress = {
                         // 圆环开着时不响应日期长按,避免两个操作同时生效
@@ -503,11 +527,26 @@ fun DayScreen(
         // 导出:先设口令
         if (showExportDialog) {
             PassphraseDialog(
+                title = "设置口令",
+                requireConfirm = true,
                 onDismiss = { showExportDialog = false },
                 onConfirm = { passphrase ->
                     showExportDialog = false
                     // 选位置和写文件交给 MainActivity —— 它会活过这次系统文件选择器
                     onRequestExport(passphrase)
+                },
+            )
+        }
+
+        // 恢复:选完文件后才问口令
+        if (pendingRestoreFile != null) {
+            PassphraseDialog(
+                title = "输入口令",
+                requireConfirm = false,
+                errorText = restoreError,
+                onDismiss = onRestoreCancelled,
+                onConfirm = { passphrase ->
+                    onRestoreConfirmed(pendingRestoreFile, passphrase)
                 },
             )
         }

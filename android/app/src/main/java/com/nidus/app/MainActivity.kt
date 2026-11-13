@@ -1,5 +1,6 @@
 package com.nidus.app
 
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -52,6 +53,12 @@ class MainActivity : FragmentActivity() {
      */
     private var pendingPassphrase = ""
 
+    /** 用户选好、但还没输口令的备份文件。非空时由日视图弹口令框。 */
+    private val pendingRestoreUri = mutableStateOf<Uri?>(null)
+
+    /** 恢复失败的原因。日视图把它显示在口令框里,窗口不关,方便重试。 */
+    private val restoreError = mutableStateOf<String?>(null)
+
     /** 这次切后台是我们自己弹了文件选择器,不要上锁。 */
     private var skipNextLock = false
 
@@ -71,6 +78,39 @@ class MainActivity : FragmentActivity() {
             }
             runOnUiThread {
                 Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val restoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        // 只记下选中的文件;口令稍后由日视图弹框问
+        if (uri != null) pendingRestoreUri.value = uri
+    }
+
+    /** 真正执行恢复。失败时保留口令框,把原因显示在里面。 */
+    private fun restore(uri: Uri, passphrase: String) {
+        restoreError.value = null
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val count = Backup.restore(applicationContext, uri, passphrase)
+                runOnUiThread {
+                    pendingRestoreUri.value = null
+                    restoreError.value = null
+                    Toast.makeText(
+                        applicationContext,
+                        "已恢复 $count 条记事",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            } catch (e: Exception) {
+                val reason = when (e) {
+                    is javax.crypto.AEADBadTagException -> "口令不对"
+                    is javax.crypto.BadPaddingException -> "口令不对"
+                    else -> e.message ?: e.javaClass.simpleName
+                }
+                runOnUiThread { restoreError.value = reason }
             }
         }
     }
@@ -141,6 +181,20 @@ class MainActivity : FragmentActivity() {
                                 // 文件选择器会让本页进入后台,这一次不要上锁
                                 skipNextLock = true
                                 exportLauncher.launch(Backup.suggestFileName())
+                            },
+                            pendingRestoreFile = pendingRestoreUri.value,
+                            restoreError = restoreError.value,
+                            onPickRestoreFile = {
+                                skipNextLock = true
+                                restoreLauncher.launch(arrayOf("*/*"))
+                            },
+                            onRestoreConfirmed = { uri, passphrase ->
+                                // 先不清 pendingRestoreUri:失败时窗口要留着重试
+                                restore(uri, passphrase)
+                            },
+                            onRestoreCancelled = {
+                                pendingRestoreUri.value = null
+                                restoreError.value = null
                             },
                         )
 

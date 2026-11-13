@@ -33,6 +33,11 @@ private const val MIN_LENGTH = 8
  */
 @Composable
 fun PassphraseDialog(
+    title: String,
+    /** 导出要输两遍(防记错);恢复只输一遍。 */
+    requireConfirm: Boolean,
+    /** 非空时在窗口里显示错误,窗口不关,方便重试。 */
+    errorText: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -41,7 +46,11 @@ fun PassphraseDialog(
 
     val tooShort = first.length < MIN_LENGTH
     val mismatch = second.isNotEmpty() && first != second
-    val canConfirm = !tooShort && first == second && second.isNotEmpty()
+    val canConfirm = if (requireConfirm) {
+        !tooShort && first == second && second.isNotEmpty()
+    } else {
+        !tooShort
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp) {
@@ -51,7 +60,7 @@ fun PassphraseDialog(
                     .padding(20.dp),
             ) {
                 Text(
-                    text = "设置口令",
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Spacer(Modifier.size(16.dp))
@@ -65,21 +74,32 @@ fun PassphraseDialog(
                     isError = tooShort && first.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.size(10.dp))
-                OutlinedTextField(
-                    value = second,
-                    onValueChange = { second = it },
-                    label = { Text("再输一次") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    isError = mismatch,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (requireConfirm) {
+                    Spacer(Modifier.size(10.dp))
+                    OutlinedTextField(
+                        value = second,
+                        onValueChange = { second = it },
+                        label = { Text("再输一次") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        isError = mismatch,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
                 if (mismatch) {
                     Spacer(Modifier.size(6.dp))
                     Text(
                         text = "两次输入不一致",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                if (errorText != null) {
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        text = errorText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -98,7 +118,7 @@ fun PassphraseDialog(
                         enabled = canConfirm,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("导出")
+                        Text("确定")
                     }
                 }
             }

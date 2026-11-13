@@ -11,6 +11,7 @@ import java.security.SecureRandom
 import java.text.Normalizer
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -66,6 +67,51 @@ object Backup {
         } ?: error("无法写入所选位置")
     }
 
+    /**
+     * 从 [uri] 恢复备份,**整个替换**现有数据。
+     *
+     * 口令不对或文件被改过时,AES-GCM 会校验失败并抛异常 —— 这时一行数据都不会动。
+     * 返回恢复了多少条记事。
+     */
+    suspend fun restore(context: Context, uri: Uri, passphrase: String): Int =
+        withContext(Dispatchers.IO) {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("读不到所选文件")
+
+            val plain = decrypt(bytes, passphrase)
+            val root = JSONObject(String(plain, Charsets.UTF_8))
+            val notesJson = root.optJSONArray("notes") ?: error("文件内容不完整")
+
+            val notes = ArrayList<NoteEntity>(notesJson.length())
+            val edits = ArrayList<NoteEditEntity>()
+
+            for (i in 0 until notesJson.length()) {
+                val noteJson = notesJson.getJSONObject(i)
+                val noteId = noteJson.getString("id")
+                notes += NoteEntity(
+                    id = noteId,
+                    content = noteJson.getString("content"),
+                    createdAt = noteJson.getLong("createdAt"),
+                    savedAt = noteJson.getLong("savedAt"),
+                    editCount = noteJson.optInt("editCount", 0),
+                )
+                val editsJson = noteJson.optJSONArray("edits") ?: continue
+                for (j in 0 until editsJson.length()) {
+                    val editJson = editsJson.getJSONObject(j)
+                    edits += NoteEditEntity(
+                        id = UUID.randomUUID().toString(),
+                        noteId = noteId,
+                        content = editJson.getString("content"),
+                        startedAt = editJson.getLong("startedAt"),
+                        savedAt = editJson.getLong("savedAt"),
+                    )
+                }
+            }
+
+            NidusDatabase.get(context).noteDao().replaceAll(notes, edits)
+            notes.size
+        }
+
     private fun buildJson(notes: List<NoteEntity>, edits: List<NoteEditEntity>): String {
         val editsByNote = edits.groupBy { it.noteId }
         val noteArray = JSONArray()
@@ -113,6 +159,26 @@ object Backup {
         out.write(iv)
         out.write(body)
         return out.toByteArray()
+    }
+
+    private fun decrypt(bytes: ByteArray, passphrase: String): ByteArray {
+        val headerSize = MAGIC.length + 1
+        require(bytes.size > headerSize + SALT_BYTES + IV_BYTES) { "文件不完整" }
+
+        val magic = String(bytes, 0, MAGIC.length, Charsets.US_ASCII)
+        require(magic == MAGIC) { "这不是 Nidus 的备份文件" }
+
+        val version = bytes[MAGIC.length].toInt()
+        require(version == FORMAT_VERSION) { "备份文件版本不支持：$version" }
+
+        val salt = bytes.copyOfRange(headerSize, headerSize + SALT_BYTES)
+        val iv = bytes.copyOfRange(headerSize + SALT_BYTES, headerSize + SALT_BYTES + IV_BYTES)
+        val body = bytes.copyOfRange(headerSize + SALT_BYTES + IV_BYTES, bytes.size)
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, deriveKey(passphrase, salt), GCMParameterSpec(TAG_BITS, iv))
+        // 口令错 / 文件被改 → 这里抛 AEADBadTagException
+        return cipher.doFinal(body)
     }
 
     private fun deriveKey(passphrase: String, salt: ByteArray): SecretKeySpec {
