@@ -6,6 +6,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +87,7 @@ fun DayScreen(
     flipResetSignal: Int,
     onLongPressDate: () -> Unit,
     onJumpToToday: () -> Unit,
+    onRequestExport: (String) -> Unit,
 ) {
     val isToday = date == LocalDate.now()
 
@@ -117,6 +122,28 @@ fun DayScreen(
     var editingNoteId by remember { mutableStateOf<String?>(null) }
     var editText by remember { mutableStateOf("") }
     var editStartedAt by remember { mutableStateOf(LocalDateTime.now()) }
+
+    // ---- 导出 ----
+    var showExportDialog by remember { mutableStateOf(false) }
+
+    /**
+     * 导出前的验证。规格 §4:数据要离开设备,先验证指纹。
+     * 没有可用指纹的设备直接放行。
+     */
+    fun requestExport() {
+        val activity = context.findFragmentActivity()
+        if (activity == null || !canUseBiometric(context)) {
+            showExportDialog = true
+            return
+        }
+        promptBiometric(
+            activity = activity,
+            title = "导出记事",
+            subtitle = "验证指纹后导出全部记事",
+            onSuccess = { showExportDialog = true },
+            onFail = { /* 取消就什么都不做 */ },
+        )
+    }
 
     // ---- 编辑记录弹窗:非空时显示 ----
     var historyNoteId by remember { mutableStateOf<String?>(null) }
@@ -249,8 +276,10 @@ fun DayScreen(
                 // 已经有输入框开着(改旧记事或写新草稿)时不切换目标,免得同时出现两个编辑框
                 if (isToday && editingNoteId == null && !editing) startEdit(target)
             }
-            // 左:一级「复制」,停住升级为「导出」(导出界面还没做)
-            RingSector.LEFT -> if (!upgraded) {
+            // 左:一级「复制」,停住升级为「导出」——导出的是**全部记事**,不是这一条
+            RingSector.LEFT -> if (upgraded) {
+                requestExport()
+            } else {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
             }
             // 上「倒计时」、下「待办」还没做
@@ -343,6 +372,8 @@ fun DayScreen(
             ) {
                 DayHeader(
                     date = date,
+                    onExportAll = { requestExport() },
+                    onRestore = { /* TODO: 恢复,下一步实现 */ },
                     // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
                     onLongPress = {
                         // 圆环开着时不响应日期长按,避免两个操作同时生效
@@ -468,13 +499,31 @@ fun DayScreen(
                 onDismiss = { historyNoteId = null },
             )
         }
+
+        // 导出:先设口令
+        if (showExportDialog) {
+            PassphraseDialog(
+                onDismiss = { showExportDialog = false },
+                onConfirm = { passphrase ->
+                    showExportDialog = false
+                    // 选位置和写文件交给 MainActivity —— 它会活过这次系统文件选择器
+                    onRequestExport(passphrase)
+                },
+            )
+        }
     }
 }
 
 @Composable
-private fun DayHeader(date: LocalDate, onLongPress: () -> Unit) {
+private fun DayHeader(
+    date: LocalDate,
+    onLongPress: () -> Unit,
+    onExportAll: () -> Unit,
+    onRestore: () -> Unit,
+) {
     // 手势块只建一次;用 rememberUpdatedState 保证回调里读到的是最新那份
     val currentOnLongPress by rememberUpdatedState(onLongPress)
+    var menuOpen by remember { mutableStateOf(false) }
 
     val label = buildString {
         // 不是今年,才显示年份,避免"11月5日"歧义
@@ -504,11 +553,36 @@ private fun DayHeader(date: LocalDate, onLongPress: () -> Unit) {
                 },
             )
             Spacer(Modifier.weight(1f))
-            Text(
-                text = "···",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Box {
+                Text(
+                    text = "···",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { menuOpen = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("导出全部") },
+                        onClick = {
+                            menuOpen = false
+                            onExportAll()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("恢复") },
+                        onClick = {
+                            menuOpen = false
+                            onRestore()
+                        },
+                    )
+                }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }

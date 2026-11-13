@@ -34,6 +34,8 @@ android {
     }
     buildFeatures {
         compose = true
+        // 需要 BuildConfig.DEBUG 来区分调试包和正式包
+        buildConfig = true
     }
 }
 

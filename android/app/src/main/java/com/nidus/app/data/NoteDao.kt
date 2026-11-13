@@ -44,6 +44,14 @@ interface NoteDao {
     @Query("SELECT COUNT(*) FROM note")
     suspend fun count(): Int
 
+    /** 全部记事。导出备份用。 */
+    @Query("SELECT * FROM note ORDER BY created_at ASC")
+    suspend fun allNotes(): List<NoteEntity>
+
+    /** 全部版本。导出备份用。 */
+    @Query("SELECT * FROM note_edit")
+    suspend fun allEdits(): List<NoteEditEntity>
+
     // ---- 版本记录 ----
 
     /** 某条记事的所有版本,按保存时间正序。 */

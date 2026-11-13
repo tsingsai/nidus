@@ -1,10 +1,24 @@
 package com.nidus.app.ui
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+
+/**
+ * 从任意 Context 里找出宿主 Activity。
+ * Compose 的 LocalContext 有时是包装过的,不能直接强转。
+ */
+fun Context.findFragmentActivity(): FragmentActivity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is FragmentActivity) return current
+        current = current.baseContext
+    }
+    return current as? FragmentActivity
+}
 
 /**
  * 设备上有没有可用的强生物识别(指纹)。
