@@ -10,19 +10,22 @@ import kotlinx.coroutines.flow.Flow
 /**
  * 对 note / note_edit 两张表的读写入口。
  *
- * 用抽象类而不是接口:恢复备份时需要"清空 + 重写"在一个事务里完成,
+ * 用抽象类而不是接口:恢复备份、彻底删除都需要"多步操作在一个事务里完成",
  * 而带方法体的 @Transaction 方法要写在抽象类上。
+ *
+ * **删除是打标记,不是真删**:`deleted_at = 0` 表示还在,大于 0 表示在回收站。
  */
 @Dao
 abstract class NoteDao {
 
     /**
-     * 取落在 [startMillis, endMillis) 区间内的记事,按创建时间正序。
+     * 取落在 [startMillis, endMillis) 区间内、且**没被删除**的记事,按创建时间正序。
      * 用半开区间:含起点,不含终点。这样"某一天"就是 [当天 0:00, 次日 0:00)。
      */
     @Query(
         "SELECT * FROM note " +
-            "WHERE created_at >= :startMillis AND created_at < :endMillis " +
+            "WHERE deleted_at = 0 " +
+            "AND created_at >= :startMillis AND created_at < :endMillis " +
             "ORDER BY created_at ASC"
     )
     abstract fun observeBetween(startMillis: Long, endMillis: Long): Flow<List<NoteEntity>>
@@ -31,10 +34,6 @@ abstract class NoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsert(note: NoteEntity)
 
-    /** 按 id 删除。现在是真的删;以后要回收站,就改成打标记。 */
-    @Query("DELETE FROM note WHERE id = :id")
-    abstract suspend fun deleteById(id: String)
-
     /** 改正文并刷新保存时间,编辑次数 +1。 */
     @Query(
         "UPDATE note SET content = :content, saved_at = :savedAt, " +
@@ -42,12 +41,12 @@ abstract class NoteDao {
     )
     abstract suspend fun updateContent(id: String, content: String, savedAt: Long)
 
-    /** 有几条记事。用来判断要不要填测试数据。 */
+    /** 有多少行(含回收站里的)。用来判断要不要填测试数据。 */
     @Query("SELECT COUNT(*) FROM note")
     abstract suspend fun count(): Int
 
-    /** 全部记事。导出备份用。 */
-    @Query("SELECT * FROM note ORDER BY created_at ASC")
+    /** 全部**未删除**的记事。导出备份用 —— 回收站里的东西不跟着走。 */
+    @Query("SELECT * FROM note WHERE deleted_at = 0 ORDER BY created_at ASC")
     abstract suspend fun allNotes(): List<NoteEntity>
 
     /** 全部版本。导出备份用。 */
@@ -62,6 +61,51 @@ abstract class NoteDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertEdit(edit: NoteEditEntity)
+
+    // ---- 回收站 ----
+
+    /** 回收站里的记事,最近删除的排在前面。 */
+    @Query("SELECT * FROM note WHERE deleted_at > 0 ORDER BY deleted_at DESC")
+    abstract fun observeTrash(): Flow<List<NoteEntity>>
+
+    /** 移入回收站:只打标记,内容一点不动。 */
+    @Query("UPDATE note SET deleted_at = :deletedAt WHERE id = :id")
+    abstract suspend fun markDeleted(id: String, deletedAt: Long)
+
+    /** 从回收站恢复。 */
+    @Query("UPDATE note SET deleted_at = 0 WHERE id = :id")
+    abstract suspend fun restoreFromTrash(id: String)
+
+    @Query("DELETE FROM note_edit WHERE note_id = :noteId")
+    abstract suspend fun deleteEditsFor(noteId: String)
+
+    @Query("DELETE FROM note WHERE id = :id")
+    abstract suspend fun deleteNoteById(id: String)
+
+    /**
+     * 彻底删除一条:正文、版本记录一起清掉。
+     * 放在事务里,不会只删一半。
+     */
+    @Transaction
+    open suspend fun purge(id: String) {
+        deleteEditsFor(id)
+        deleteNoteById(id)
+    }
+
+    /**
+     * 清空回收站。先删版本记录再删记事 —— 顺序反了子查询就查不到东西了。
+     */
+    @Transaction
+    open suspend fun purgeAllTrash() {
+        deleteTrashEdits()
+        deleteTrashNotes()
+    }
+
+    @Query("DELETE FROM note_edit WHERE note_id IN (SELECT id FROM note WHERE deleted_at > 0)")
+    abstract suspend fun deleteTrashEdits()
+
+    @Query("DELETE FROM note WHERE deleted_at > 0")
+    abstract suspend fun deleteTrashNotes()
 
     // ---- 恢复备份用 ----
 
@@ -78,7 +122,7 @@ abstract class NoteDao {
     abstract suspend fun insertEdits(edits: List<NoteEditEntity>)
 
     /**
-     * 用备份的内容**整个替换**现有数据。
+     * 用备份的内容**整个替换**现有数据(回收站也一起清掉)。
      * 放在事务里:中途出错就回滚,不会出现"清空了但没写进去"的半死状态。
      */
     @Transaction

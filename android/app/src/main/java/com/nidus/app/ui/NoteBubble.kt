@@ -99,6 +99,8 @@ fun NoteBubble(
     onLongPressBack: () -> Unit,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    /** 正面下方额外的按钮(回收站用它放「恢复」「彻底删除」)。 */
+    frontActions: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val rotation: Float by animateFloatAsState(
@@ -215,21 +217,28 @@ fun NoteBubble(
     ) {
         // 0~90 度时看到背面;超过 90 度翻到正面,再把内容自身转 180 度,避免镜像
         if (rotation <= 90f) {
-            BackFace(note)
+            NoteBackInfoRow(note)
         } else {
             Box(Modifier.graphicsLayer { rotationX = 180f }) {
                 FrontFace(
                     note = note,
                     expanded = expanded,
                     onToggleExpand = onToggleExpand,
+                    actions = frontActions,
                 )
             }
         }
     }
 }
 
+/**
+ * 气泡背面的那一行信息:创建时间 · 最近保存时间 · ×N · 字数 · 三个遮蔽方块。
+ *
+ * 单独抽出来,是为了让**回收站里的记事**复用同一段代码 ——
+ * 两边各写一遍"看起来一样"的布局,迟早会走样。
+ */
 @Composable
-private fun BackFace(note: Note) {
+fun NoteBackInfoRow(note: Note) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -299,6 +308,7 @@ private fun FrontFace(
     note: Note,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    actions: (@Composable () -> Unit)? = null,
 ) {
     val seconds = Duration.between(note.createdAt, note.savedAt).seconds
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -343,6 +353,10 @@ private fun FrontFace(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+        }
+        if (actions != null) {
+            Spacer(Modifier.size(2.dp))
+            actions()
         }
     }
 }

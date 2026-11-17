@@ -22,6 +22,7 @@ import com.nidus.app.data.SeedData
 import com.nidus.app.ui.AppLockScreen
 import com.nidus.app.ui.DayScreen
 import com.nidus.app.ui.MonthScreen
+import com.nidus.app.ui.TrashScreen
 import com.nidus.app.ui.YearScreen
 import com.nidus.app.ui.canUseBiometric
 import com.nidus.app.ui.promptBiometric
@@ -32,8 +33,8 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 
-/** 当前看到的是哪一层。日 → 月 → 年,一层比一层粗。 */
-private enum class ViewMode { DAY, MONTH, YEAR }
+/** 当前看到的是哪一层。日 → 月 → 年,一层比一层粗;回收站是单独的一页。 */
+private enum class ViewMode { DAY, MONTH, YEAR, TRASH }
 
 class MainActivity : FragmentActivity() {
 
@@ -146,10 +147,13 @@ class MainActivity : FragmentActivity() {
                     var currentDate by remember { mutableStateOf(LocalDate.now()) }
                     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
                     var currentYear by remember { mutableStateOf(LocalDate.now().year) }
+                    /** 进回收站之前在哪一层 —— 「退出」要回到那里,而不是硬回日视图。 */
+                    var modeBeforeTrash by remember { mutableStateOf(ViewMode.DAY) }
 
-                    // 返回键沿着层级往回退:年 → 月 → 日 → 退出
+                    // 返回键沿着层级往回退:年 → 月 → 日 → 退出;回收站退回日视图
                     BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
+                    BackHandler(enabled = mode == ViewMode.TRASH) { mode = modeBeforeTrash }
 
                     /** 日 → 月:跨过隐私边界,要指纹。没有指纹的设备直接放行。 */
                     fun openMonth() {
@@ -176,6 +180,10 @@ class MainActivity : FragmentActivity() {
                             flipResetSignal = flipResetSignal.value,
                             onLongPressDate = { openMonth() },
                             onJumpToToday = { currentDate = LocalDate.now() },
+                            onOpenTrash = {
+                                modeBeforeTrash = mode
+                                mode = ViewMode.TRASH
+                            },
                             onRequestExport = { passphrase ->
                                 pendingPassphrase = passphrase
                                 // 文件选择器会让本页进入后台,这一次不要上锁
@@ -229,6 +237,14 @@ class MainActivity : FragmentActivity() {
                                 currentDate = LocalDate.now()
                                 currentMonth = YearMonth.now()
                                 currentYear = LocalDate.now().year
+                                mode = ViewMode.DAY
+                            },
+                        )
+
+                        ViewMode.TRASH -> TrashScreen(
+                            onExit = { mode = modeBeforeTrash },
+                            onJumpToToday = {
+                                currentDate = LocalDate.now()
                                 mode = ViewMode.DAY
                             },
                         )

@@ -3,6 +3,7 @@ package com.nidus.app.data
 import android.content.Context
 import com.nidus.app.ui.model.Note
 import com.nidus.app.ui.model.NoteEdit
+import com.nidus.app.ui.model.TrashItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.Instant
@@ -59,9 +60,28 @@ class NoteRepository(context: Context) {
     fun observeEdits(noteId: String): Flow<List<NoteEdit>> =
         dao.observeEdits(noteId).map { list -> list.map { it.toNoteEdit() } }
 
-    /** 删除一条。现在是真删,没有回收站。 */
+    /** 删除一条。现在是**移入回收站**,不是真删。 */
     suspend fun delete(id: String) {
-        dao.deleteById(id)
+        dao.markDeleted(id, System.currentTimeMillis())
+    }
+
+    /** 回收站里的记事,最近删除的在前。 */
+    fun observeTrash(): Flow<List<TrashItem>> =
+        dao.observeTrash().map { list -> list.map { it.toTrashItem() } }
+
+    /** 从回收站恢复。 */
+    suspend fun restore(id: String) {
+        dao.restoreFromTrash(id)
+    }
+
+    /** 彻底删除一条 —— 正文和版本记录一起清掉,不可恢复。 */
+    suspend fun purge(id: String) {
+        dao.purge(id)
+    }
+
+    /** 清空回收站。 */
+    suspend fun purgeAllTrash() {
+        dao.purgeAllTrash()
     }
 
     /**
@@ -135,6 +155,18 @@ private fun NoteEditEntity.toNoteEdit(): NoteEdit {
         id = id,
         startedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(startedAt), zone),
         savedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(savedAt), zone),
+        content = content,
+    )
+}
+
+private fun NoteEntity.toTrashItem(): TrashItem {
+    val zone = ZoneId.systemDefault()
+    return TrashItem(
+        id = id,
+        createdAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAt), zone),
+        savedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(savedAt), zone),
+        deletedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(deletedAt), zone),
+        editCount = editCount,
         content = content,
     )
 }

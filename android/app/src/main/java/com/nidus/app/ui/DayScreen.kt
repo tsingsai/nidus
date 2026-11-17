@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.net.Uri
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nidus.app.data.NoteRepository
@@ -88,6 +91,7 @@ fun DayScreen(
     flipResetSignal: Int,
     onLongPressDate: () -> Unit,
     onJumpToToday: () -> Unit,
+    onOpenTrash: () -> Unit,
     onRequestExport: (String) -> Unit,
     /** 用户选好、但还没输口令的备份文件;非空时弹口令框。 */
     pendingRestoreFile: Uri?,
@@ -153,8 +157,32 @@ fun DayScreen(
         )
     }
 
-    /** 恢复:先验证指纹,再去选文件;选完文件才问口令。 */
-    fun requestRestore() {
+    /**
+     * 进回收站。
+     *
+     * 今天是入口 —— 等于又一次跨进私密区,要验证;
+     * 历史某天已经在验证过的会话里,直接进。
+     */
+    fun openTrash() {
+        if (!isToday) {
+            onOpenTrash()
+            return
+        }
+        val activity = context.findFragmentActivity()
+        if (activity == null || !canUseBiometric(context)) {
+            onOpenTrash()
+            return
+        }
+        promptBiometric(
+            activity = activity,
+            title = "回收站",
+            subtitle = "验证指纹后查看已删除的记事",
+            onSuccess = { onOpenTrash() },
+            onFail = { },
+        )
+    }
+
+    /** 恢复:先验证指纹,再去选文件;选完文件才问口令。 */    fun requestRestore() {
         val activity = context.findFragmentActivity()
         if (activity == null || !canUseBiometric(context)) {
             onPickRestoreFile()
@@ -295,7 +323,10 @@ fun DayScreen(
         when (sector) {
             // 右:一级「编辑」,停住升级为「删除」。历史视图不能编辑,只有停住能删
             RingSector.RIGHT -> if (upgraded) {
-                scope.launch { repository.delete(noteId) }
+                scope.launch {
+                    repository.delete(noteId)
+                    Toast.makeText(context, "已移入回收站", Toast.LENGTH_SHORT).show()
+                }
             } else {
                 // 已经有输入框开着(改旧记事或写新草稿)时不切换目标,免得同时出现两个编辑框
                 if (isToday && editingNoteId == null && !editing) startEdit(target)
@@ -354,41 +385,7 @@ fun DayScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            floatingActionButton = {
-                // 不用 FloatingActionButton,是因为它自带点击、不方便再挂长按
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .shadow(6.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .alpha(if (ringNoteId != null) 0.32f else 1f)
-                        .pointerInput(isToday) {
-                            detectTapGestures(
-                                onTap = {
-                                    if (ringNoteId == null) {
-                                        if (isToday) startNewDraft() else onJumpToToday()
-                                    }
-                                },
-                                // 长按:先震动,再把这一天的气泡统一翻一次面
-                                onLongPress = {
-                                    vibrator?.vibrate(
-                                        VibrationEffect.createOneShot(80, 255)
-                                    )
-                                    flipAll()
-                                },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (isToday) "+" else "今",
-                        fontSize = if (isToday) 26.sp else 16.sp,
-                    )
-                }
-            },
-        ) { innerPadding ->
+        Scaffold { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -505,14 +502,48 @@ fun DayScreen(
             }
         }
 
+        // 底部两个圆按钮:同一个组件、同一套尺寸与内边距,只有对齐方向不同
+        BottomCircleButton(
+            text = if (isToday) "+" else "今",
+            fontSize = if (isToday) 26.sp else 16.sp,
+            dimmed = ringNoteId != null,
+            onClick = {
+                if (ringNoteId == null) {
+                    if (isToday) startNewDraft() else onJumpToToday()
+                }
+            },
+            onLongPress = {
+                // 长按:先震动,再把这一天的气泡统一翻一次面
+                vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
+                flipAll()
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(16.dp),
+        )
+
+        BottomCircleButton(
+            text = "回收",
+            fontSize = 14.sp,
+            dimmed = ringNoteId != null,
+            onClick = { if (ringNoteId == null) openTrash() },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(16.dp),
+        )
+
         // 圆环画在最上层
         if (ringNoteId != null) {
             NoteRingMenu(
                 center = ringCenter,
                 selected = ringSector,
                 upgraded = ringUpgraded,
-                // 「编辑」不可用的三种情况:历史视图;正在改另一条;正在写新草稿
-                editEnabled = isToday && editingNoteId == null && !editing,
+                enabled = RingEnabled(
+                    // 「编辑」不可用的三种情况:历史视图;正在改另一条;正在写新草稿
+                    edit = isToday && editingNoteId == null && !editing,
+                ),
             )
         }
 

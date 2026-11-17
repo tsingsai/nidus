@@ -55,19 +55,27 @@ fun sectorAt(position: Offset, center: Offset, innerPx: Float, outerPx: Float): 
     }
 }
 
+/** 圆环四个扇区里,哪些动作当前可用。灰掉的扇区松手不执行。 */
+data class RingEnabled(
+    val copy: Boolean = true,
+    val export: Boolean = true,
+    val edit: Boolean = true,
+    val delete: Boolean = true,
+)
+
 /**
  * 圆环菜单本身。只负责"画",不处理手势,也不知道每个扇区做什么。
  *
  * [center] 是圆心(屏幕坐标),[selected] 是高亮的那一块。
  * [upgraded] 为 true 时显示二级动作:「复制 → 导出」「编辑 → 删除」。
- * [editEnabled] 为 false 时(历史视图),「编辑」显示成灰色。
+ * [enabled] 决定哪些动作可用 —— 不可用的画成灰色。
  */
 @Composable
 fun NoteRingMenu(
     center: Offset,
     selected: RingSector?,
     upgraded: Boolean,
-    editEnabled: Boolean,
+    enabled: RingEnabled,
 ) {
     val density = LocalDensity.current
     val innerPx = with(density) { RingSize.innerRadius.toPx() }
@@ -115,11 +123,15 @@ fun NoteRingMenu(
             Triple(RingSector.LEFT, if (upgraded) "导出" else "复制", Offset(-midRadius, 0f)),
         )
         labels.forEach { (sector, text, offset) ->
-            // 历史视图里「编辑」用不了,画淡一点,表示"这里有东西,但这条不能编辑"
-            val style = if (sector == RingSector.RIGHT && !editEnabled && !upgraded) {
-                labelStyle.copy(color = labelStyle.color.copy(alpha = 0.35f))
-            } else {
+            val available = when (sector) {
+                RingSector.RIGHT -> if (upgraded) enabled.delete else enabled.edit
+                RingSector.LEFT -> if (upgraded) enabled.export else enabled.copy
+                RingSector.UP, RingSector.DOWN -> false
+            }
+            val style = if (available) {
                 labelStyle
+            } else {
+                labelStyle.copy(color = labelStyle.color.copy(alpha = 0.35f))
             }
             val layout = textMeasurer.measure(AnnotatedString(text), style)
             drawText(
