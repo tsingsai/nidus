@@ -68,6 +68,10 @@ abstract class NoteDao {
     @Query("SELECT * FROM note WHERE deleted_at > 0 ORDER BY deleted_at DESC")
     abstract fun observeTrash(): Flow<List<NoteEntity>>
 
+    /** 回收站里的记事(一次性取)。搜索回收站用。 */
+    @Query("SELECT * FROM note WHERE deleted_at > 0 ORDER BY deleted_at DESC")
+    abstract suspend fun allTrashNotes(): List<NoteEntity>
+
     /** 移入回收站:只打标记,内容一点不动。 */
     @Query("UPDATE note SET deleted_at = :deletedAt WHERE id = :id")
     abstract suspend fun markDeleted(id: String, deletedAt: Long)

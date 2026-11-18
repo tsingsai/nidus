@@ -92,6 +92,7 @@ fun DayScreen(
     onLongPressDate: () -> Unit,
     onJumpToToday: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenSearch: () -> Unit,
     onRequestExport: (String) -> Unit,
     /** 用户选好、但还没输口令的备份文件;非空时弹口令框。 */
     pendingRestoreFile: Uri?,
@@ -394,6 +395,7 @@ fun DayScreen(
                 DayHeader(
                     date = date,
                     onExportAll = { requestExport() },
+                    onOpenSearch = onOpenSearch,
                     onRestore = { requestRestore() },
                     // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
                     onLongPress = {
@@ -589,6 +591,7 @@ private fun DayHeader(
     date: LocalDate,
     onLongPress: () -> Unit,
     onExportAll: () -> Unit,
+    onOpenSearch: () -> Unit,
     onRestore: () -> Unit,
 ) {
     // 手势块只建一次;用 rememberUpdatedState 保证回调里读到的是最新那份
@@ -637,6 +640,13 @@ private fun DayHeader(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                 ) {
+                    DropdownMenuItem(
+                        text = { Text("搜索") },
+                        onClick = {
+                            menuOpen = false
+                            onOpenSearch()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text("导出全部") },
                         onClick = {

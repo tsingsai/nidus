@@ -3,6 +3,8 @@ package com.nidus.app.data
 import android.content.Context
 import com.nidus.app.ui.model.Note
 import com.nidus.app.ui.model.NoteEdit
+import com.nidus.app.ui.model.SearchHit
+import com.nidus.app.ui.model.SearchScope
 import com.nidus.app.ui.model.TrashItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -59,6 +61,69 @@ class NoteRepository(context: Context) {
     /** 某条记事的所有版本,给「编辑记录」弹窗用。 */
     fun observeEdits(noteId: String): Flow<List<NoteEdit>> =
         dao.observeEdits(noteId).map { list -> list.map { it.toNoteEdit() } }
+
+    /**
+     * 搜索。
+     *
+     * 两个范围的数据**互不相干**:[SearchScope.ACTIVE] 只搜还在的,
+     * [SearchScope.TRASH] 只搜回收站里的。
+     *
+     * 当前正文没命中、但某一版历史里有,也算命中 —— 那种结果会带「第 N 版」标记。
+     * 数据量是个人级(**几百条**),直接全量读出来在内存里筛,不必写复杂 SQL。
+     */
+    suspend fun search(query: String, scope: SearchScope): List<SearchHit> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+
+        val zone = ZoneId.systemDefault()
+        val notes = when (scope) {
+            SearchScope.ACTIVE -> dao.allNotes()
+            SearchScope.TRASH -> dao.allTrashNotes()
+        }
+        val editsByNote = dao.allEdits().groupBy { it.noteId }
+
+        val hits = ArrayList<SearchHit>()
+        notes.forEach { entity ->
+            val noteTime = when (scope) {
+                SearchScope.ACTIVE -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.createdAt), zone)
+                SearchScope.TRASH -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.deletedAt), zone)
+            }
+            val note = entity.toNote()
+
+            val inCurrent = entity.content.indexOf(keyword, ignoreCase = true)
+            if (inCurrent >= 0) {
+                val (excerpt, start) = excerptOf(entity.content, inCurrent, keyword.length)
+                hits += SearchHit(
+                    note = note,
+                    excerpt = excerpt,
+                    excerptMatchStart = start,
+                    excerptMatchLength = keyword.length,
+                    versionLabel = null,
+                    groupTime = noteTime,
+                )
+                return@forEach
+            }
+
+            // 当前正文没有,看历史版本(取最后一版命中)
+            val versions = editsByNote[entity.id].orEmpty().sortedBy { it.savedAt }
+            val hitIndex = versions.indexOfLast { it.content.contains(keyword, ignoreCase = true) }
+            if (hitIndex < 0) return@forEach
+
+            val version = versions[hitIndex]
+            val inVersion = version.content.indexOf(keyword, ignoreCase = true)
+            val (excerpt, start) = excerptOf(version.content, inVersion, keyword.length)
+            hits += SearchHit(
+                note = note,
+                excerpt = excerpt,
+                excerptMatchStart = start,
+                excerptMatchLength = keyword.length,
+                versionLabel = "第 ${hitIndex + 1} 版",
+                groupTime = noteTime,
+            )
+        }
+
+        return hits.sortedByDescending { it.groupTime }
+    }
 
     /** 删除一条。现在是**移入回收站**,不是真删。 */
     suspend fun delete(id: String) {
@@ -169,4 +234,16 @@ private fun NoteEntity.toTrashItem(): TrashItem {
         editCount = editCount,
         content = content,
     )
+}
+
+/** 命中位置前后各取若干个字,首尾被截断的地方加省略号。 */
+private const val EXCERPT_CONTEXT = 12
+
+private fun excerptOf(text: String, index: Int, length: Int): Pair<String, Int> {
+    val start = (index - EXCERPT_CONTEXT).coerceAtLeast(0)
+    val end = (index + length + EXCERPT_CONTEXT).coerceAtMost(text.length)
+    val prefix = if (start > 0) "…" else ""
+    val suffix = if (end < text.length) "…" else ""
+    val excerpt = prefix + text.substring(start, end) + suffix
+    return excerpt to (prefix.length + (index - start))
 }

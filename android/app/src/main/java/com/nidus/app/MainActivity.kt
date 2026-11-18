@@ -22,8 +22,10 @@ import com.nidus.app.data.SeedData
 import com.nidus.app.ui.AppLockScreen
 import com.nidus.app.ui.DayScreen
 import com.nidus.app.ui.MonthScreen
+import com.nidus.app.ui.SearchScreen
 import com.nidus.app.ui.TrashScreen
 import com.nidus.app.ui.YearScreen
+import com.nidus.app.ui.model.SearchScope
 import com.nidus.app.ui.canUseBiometric
 import com.nidus.app.ui.promptBiometric
 import com.nidus.app.ui.theme.NidusTheme
@@ -34,7 +36,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /** 当前看到的是哪一层。日 → 月 → 年,一层比一层粗;回收站是单独的一页。 */
-private enum class ViewMode { DAY, MONTH, YEAR, TRASH }
+private enum class ViewMode { DAY, MONTH, YEAR, TRASH, SEARCH }
 
 class MainActivity : FragmentActivity() {
 
@@ -59,6 +61,23 @@ class MainActivity : FragmentActivity() {
 
     /** 恢复失败的原因。日视图把它显示在口令框里,窗口不关,方便重试。 */
     private val restoreError = mutableStateOf<String?>(null)
+
+    // ---- 导航状态 ----
+    // 放在 Activity 上而不是 composition 里:切后台会上锁,锁屏会把这层界面整个销毁,
+    // 状态放在 remember 里就跟着没了 —— 回来会莫名其妙跳回日视图。
+
+    /** 当前在哪一层。 */
+    private val mode = mutableStateOf(ViewMode.DAY)
+    private val currentDate = mutableStateOf(LocalDate.now())
+    private val currentMonth = mutableStateOf(YearMonth.now())
+    private val currentYear = mutableStateOf(LocalDate.now().year)
+
+    /** 进回收站之前在哪一层 —— 「退出」要回到那里,而不是硬回日视图。 */
+    private val modeBeforeTrash = mutableStateOf(ViewMode.DAY)
+
+    /** 进搜索之前在哪一层;关闭搜索要回到那里。 */
+    private val modeBeforeSearch = mutableStateOf(ViewMode.DAY)
+    private val searchScope = mutableStateOf(SearchScope.ACTIVE)
 
     /** 这次切后台是我们自己弹了文件选择器,不要上锁。 */
     private var skipNextLock = false
@@ -143,17 +162,20 @@ class MainActivity : FragmentActivity() {
                     AppLockScreen(onUnlocked = { unlocked.value = true })
                 } else {
                     Surface(modifier = Modifier.fillMaxSize()) {
-                    var mode by remember { mutableStateOf(ViewMode.DAY) }
-                    var currentDate by remember { mutableStateOf(LocalDate.now()) }
-                    var currentMonth by remember { mutableStateOf(YearMonth.now()) }
-                    var currentYear by remember { mutableStateOf(LocalDate.now().year) }
-                    /** 进回收站之前在哪一层 —— 「退出」要回到那里,而不是硬回日视图。 */
-                    var modeBeforeTrash by remember { mutableStateOf(ViewMode.DAY) }
+                    // 这些状态存在 Activity 上,所以锁屏销毁界面再回来还在原处
+                    var mode by this@MainActivity.mode
+                    var currentDate by this@MainActivity.currentDate
+                    var currentMonth by this@MainActivity.currentMonth
+                    var currentYear by this@MainActivity.currentYear
+                    var modeBeforeTrash by this@MainActivity.modeBeforeTrash
+                    var modeBeforeSearch by this@MainActivity.modeBeforeSearch
+                    var searchScope by this@MainActivity.searchScope
 
                     // 返回键沿着层级往回退:年 → 月 → 日 → 退出;回收站退回日视图
                     BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
                     BackHandler(enabled = mode == ViewMode.TRASH) { mode = modeBeforeTrash }
+                    BackHandler(enabled = mode == ViewMode.SEARCH) { mode = modeBeforeSearch }
 
                     /** 日 → 月:跨过隐私边界,要指纹。没有指纹的设备直接放行。 */
                     fun openMonth() {
@@ -183,6 +205,11 @@ class MainActivity : FragmentActivity() {
                             onOpenTrash = {
                                 modeBeforeTrash = mode
                                 mode = ViewMode.TRASH
+                            },
+                            onOpenSearch = {
+                                modeBeforeSearch = mode
+                                searchScope = SearchScope.ACTIVE
+                                mode = ViewMode.SEARCH
                             },
                             onRequestExport = { passphrase ->
                                 pendingPassphrase = passphrase
@@ -247,6 +274,16 @@ class MainActivity : FragmentActivity() {
                                 currentDate = LocalDate.now()
                                 mode = ViewMode.DAY
                             },
+                            onOpenSearch = {
+                                modeBeforeSearch = mode
+                                searchScope = SearchScope.TRASH
+                                mode = ViewMode.SEARCH
+                            },
+                        )
+
+                        ViewMode.SEARCH -> SearchScreen(
+                            scope = searchScope,
+                            onClose = { mode = modeBeforeSearch },
                         )
                     }
                     }

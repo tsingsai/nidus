@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,17 +59,6 @@ import kotlinx.coroutines.launch
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
-private val TRASH_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
-private val TRASH_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
-
-/** 列表按什么单位分段。默认「时」= 不分段,一条接一条。 */
-enum class TrashGroup(val label: String) {
-    YEAR("年"),
-    MONTH("月"),
-    DAY("日"),
-    HOUR("时"),
-}
-
 /**
  * 回收站。
  *
@@ -80,13 +71,20 @@ enum class TrashGroup(val label: String) {
 fun TrashScreen(
     onExit: () -> Unit,
     onJumpToToday: () -> Unit,
+    onOpenSearch: () -> Unit,
 ) {
     val context = LocalContext.current
     val repository = remember { NoteRepository(context) }
     val items by remember { repository.observeTrash() }.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
-    var group by remember { mutableStateOf(TrashGroup.HOUR) }
+    var group by remember { mutableStateOf(TimeGroup.HOUR) }
+    val listState = rememberLazyListState()
+
+    // 换分段就回到顶部 —— 否则第一段标题会被顶掉一半
+    LaunchedEffect(group) {
+        listState.scrollToItem(0)
+    }
     val flippedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
     val expandedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -140,7 +138,14 @@ fun TrashScreen(
         }
     }
 
-    val sections = remember(items, group) { buildSections(items, group) }
+    val sections = remember(items, group) {
+        when (group) {
+            TimeGroup.HOUR -> listOf(null to items)
+            else -> items
+                .groupBy { group.keyOf(it.deletedAt) }
+                .map { (_, list) -> group.headerOf(list.first().deletedAt) to list }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -161,17 +166,20 @@ fun TrashScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
-                GroupSelector(
+                TimeGroupSelector(
                     selected = group,
                     onSelect = { group = it },
                     modifier = Modifier.align(Alignment.Center),
                 )
                 if (items.isNotEmpty()) {
-                    TextButton(
-                        onClick = { confirmClearAll = true },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    ) {
-                        Text("清空全部", color = MaterialTheme.colorScheme.error)
+                    Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+                        // TODO 临时入口:等「按住左下按钮右拖」的手势做好后去掉
+                        TextButton(onClick = onOpenSearch) {
+                            Text("搜索")
+                        }
+                        TextButton(onClick = { confirmClearAll = true }) {
+                            Text("清空全部", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
@@ -190,6 +198,7 @@ fun TrashScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 20.dp,
@@ -217,7 +226,7 @@ fun TrashScreen(
                         items(items = section.second, key = { it.id }) { item ->
                             Column(Modifier.fillMaxWidth()) {
                                 Text(
-                                    text = lineOf(item, group),
+                                    text = group.lineOf(item.deletedAt, "删除"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(bottom = 5.dp),
@@ -415,84 +424,6 @@ fun TrashScreen(
                 TextButton(onClick = { confirmClearAll = false }) { Text("取消") }
             },
         )
-    }
-}
-
-/** 四个连在一起的方框:年 / 月 / 日 / 时。 */
-@Composable
-private fun GroupSelector(
-    selected: TrashGroup,
-    onSelect: (TrashGroup) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val outline = MaterialTheme.colorScheme.outline
-    Row(
-        modifier = modifier
-            .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, outline, RoundedCornerShape(8.dp)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TrashGroup.entries.forEachIndexed { index, option ->
-            if (index > 0) {
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(outline)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .background(
-                        if (option == selected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            Color.Transparent
-                        }
-                    )
-                    .clickable { onSelect(option) }
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = option.label,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
-    }
-}
-
-/**
- * 按粒度分段。返回「标题(可能为 null) → 这一段里的记事」。
- *
- * 标题承担"粗"的部分,气泡外面那行补"细"的部分,合起来正好是一个完整时间。
- */
-private fun buildSections(
-    items: List<TrashItem>,
-    group: TrashGroup,
-): List<Pair<String?, List<TrashItem>>> = when (group) {
-    TrashGroup.HOUR -> listOf(null to items)
-    TrashGroup.DAY -> items
-        .groupBy { it.deletedAt.toLocalDate() }
-        .map { (day, list) -> day.format(TRASH_DAY) to list }
-    TrashGroup.MONTH -> items
-        .groupBy { YearMonth.from(it.deletedAt) }
-        .map { (month, list) -> "${month.year}年${month.monthValue}月" to list }
-    TrashGroup.YEAR -> items
-        .groupBy { it.deletedAt.year }
-        .map { (year, list) -> "${year}年" to list }
-}
-
-private fun lineOf(item: TrashItem, group: TrashGroup): String {
-    val date = item.deletedAt.toLocalDate()
-    val time = item.deletedAt.format(TRASH_TIME)
-    return when (group) {
-        TrashGroup.HOUR -> "${date.format(TRASH_DAY)} $time 删除"
-        TrashGroup.DAY -> "$time 删除"
-        TrashGroup.MONTH -> "${date.dayOfMonth}日 $time 删除"
-        TrashGroup.YEAR -> "${date.monthValue}月${date.dayOfMonth}日 $time 删除"
     }
 }
 

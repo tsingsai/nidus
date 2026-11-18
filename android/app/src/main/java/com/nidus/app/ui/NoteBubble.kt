@@ -276,9 +276,9 @@ fun NoteBackInfoRow(note: Note) {
         )
         if (note.editCount > 0) {
             Spacer(Modifier.size(8.dp))
-            // 显示的是**改过几次**。没改过不显示,改 1 次就是 ×1。
+            // 显示的是**第几版**(含最初那一版):改过 1 次 = ×2。没改过就不显示。
             Text(
-                text = "×${note.editCount}",
+                text = "×${note.editCount + 1}",
                 style = labelStyle,
                 color = muted,
             )
