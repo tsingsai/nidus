@@ -18,8 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
@@ -35,11 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -63,19 +66,26 @@ import kotlinx.coroutines.flow.flowOf
 @Composable
 fun SearchScreen(
     scope: SearchScope,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    group: TimeGroup,
+    onGroupChange: (TimeGroup) -> Unit,
+    hits: List<SearchHit>,
+    onHitsChange: (List<SearchHit>) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val repository = remember { NoteRepository(context) }
 
-    var query by remember { mutableStateOf("") }
-    var group by remember { mutableStateOf(TimeGroup.HOUR) }
-    var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
-    val listState = rememberLazyListState()
+    // 分段一变就换一个新的列表状态,它天然从顶部开始(避免先画旧位置再跳)
+    val listState = remember(group) { LazyListState() }
 
-    // 换分段就回到顶部 —— 否则第一段标题会被顶掉一半
-    LaunchedEffect(group) {
-        listState.scrollToItem(0)
+    // 进来就聚焦并弹键盘 —— 这一页除了输入框没别的可做
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboard?.show()
     }
 
     val flippedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -101,11 +111,11 @@ fun SearchScreen(
     // 输入停顿一下再查,免得每敲一个字都全量扫一遍
     LaunchedEffect(query, scope) {
         if (query.isBlank()) {
-            hits = emptyList()
+            onHitsChange(emptyList())
             return@LaunchedEffect
         }
         delay(180)
-        hits = repository.search(query, scope)
+        onHitsChange(repository.search(query, scope))
     }
 
     fun closeRing() {
@@ -144,7 +154,7 @@ fun SearchScreen(
             ) {
                 TimeGroupSelector(
                     selected = group,
-                    onSelect = { group = it },
+                    onSelect = { onGroupChange(it) },
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
@@ -287,8 +297,10 @@ fun SearchScreen(
                     Box(Modifier.weight(1f)) {
                         BasicTextField(
                             value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier.fillMaxWidth(),
+                            onValueChange = { onQueryChange(it) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester),
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -312,7 +324,7 @@ fun SearchScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .clickable { query = "" }
+                                .clickable { onQueryChange("") }
                                 .padding(start = 8.dp),
                         )
                     }

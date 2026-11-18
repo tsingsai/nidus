@@ -183,6 +183,26 @@ fun DayScreen(
         )
     }
 
+    /** 拖动出搜索框后进入搜索。今天是入口,要验证;历史某天已经在会话内。 */
+    fun openSearch() {
+        if (!isToday) {
+            onOpenSearch()
+            return
+        }
+        val activity = context.findFragmentActivity()
+        if (activity == null || !canUseBiometric(context)) {
+            onOpenSearch()
+            return
+        }
+        promptBiometric(
+            activity = activity,
+            title = "搜索",
+            subtitle = "验证指纹后搜索全部记事",
+            onSuccess = { onOpenSearch() },
+            onFail = { },
+        )
+    }
+
     /** 恢复:先验证指纹,再去选文件;选完文件才问口令。 */    fun requestRestore() {
         val activity = context.findFragmentActivity()
         if (activity == null || !canUseBiometric(context)) {
@@ -395,7 +415,6 @@ fun DayScreen(
                 DayHeader(
                     date = date,
                     onExportAll = { requestExport() },
-                    onOpenSearch = onOpenSearch,
                     onRestore = { requestRestore() },
                     // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
                     onLongPress = {
@@ -530,6 +549,11 @@ fun DayScreen(
             fontSize = 14.sp,
             dimmed = ringNoteId != null,
             onClick = { if (ringNoteId == null) openTrash() },
+            searchable = true,
+            onOpenSearch = { if (ringNoteId == null) openSearch() },
+            vibrate = {
+                vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))
+            },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
@@ -591,7 +615,6 @@ private fun DayHeader(
     date: LocalDate,
     onLongPress: () -> Unit,
     onExportAll: () -> Unit,
-    onOpenSearch: () -> Unit,
     onRestore: () -> Unit,
 ) {
     // 手势块只建一次;用 rememberUpdatedState 保证回调里读到的是最新那份
@@ -640,13 +663,6 @@ private fun DayHeader(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("搜索") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenSearch()
-                        },
-                    )
                     DropdownMenuItem(
                         text = { Text("导出全部") },
                         onClick = {

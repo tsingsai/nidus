@@ -25,8 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -79,12 +79,9 @@ fun TrashScreen(
     val scope = rememberCoroutineScope()
 
     var group by remember { mutableStateOf(TimeGroup.HOUR) }
-    val listState = rememberLazyListState()
-
-    // 换分段就回到顶部 —— 否则第一段标题会被顶掉一半
-    LaunchedEffect(group) {
-        listState.scrollToItem(0)
-    }
+    // 分段一变就换一个新的列表状态,它天然从顶部开始。
+    // 用 scrollToItem 回顶部会先按旧位置画一帧再跳 —— 看起来就是闪一下。
+    val listState = remember(group) { LazyListState() }
     val flippedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
     val expandedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -172,14 +169,11 @@ fun TrashScreen(
                     modifier = Modifier.align(Alignment.Center),
                 )
                 if (items.isNotEmpty()) {
-                    Row(modifier = Modifier.align(Alignment.CenterEnd)) {
-                        // TODO 临时入口:等「按住左下按钮右拖」的手势做好后去掉
-                        TextButton(onClick = onOpenSearch) {
-                            Text("搜索")
-                        }
-                        TextButton(onClick = { confirmClearAll = true }) {
-                            Text("清空全部", color = MaterialTheme.colorScheme.error)
-                        }
+                    TextButton(
+                        onClick = { confirmClearAll = true },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    ) {
+                        Text("清空全部", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -310,6 +304,11 @@ fun TrashScreen(
             fontSize = 14.sp,
             dimmed = ringNoteId != null,
             onClick = { if (ringNoteId == null) onExit() },
+            searchable = true,
+            onOpenSearch = { if (ringNoteId == null) onOpenSearch() },
+            vibrate = {
+                vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))
+            },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()

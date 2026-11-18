@@ -23,8 +23,10 @@ import com.nidus.app.ui.AppLockScreen
 import com.nidus.app.ui.DayScreen
 import com.nidus.app.ui.MonthScreen
 import com.nidus.app.ui.SearchScreen
+import com.nidus.app.ui.TimeGroup
 import com.nidus.app.ui.TrashScreen
 import com.nidus.app.ui.YearScreen
+import com.nidus.app.ui.model.SearchHit
 import com.nidus.app.ui.model.SearchScope
 import com.nidus.app.ui.canUseBiometric
 import com.nidus.app.ui.promptBiometric
@@ -78,6 +80,11 @@ class MainActivity : FragmentActivity() {
     /** 进搜索之前在哪一层;关闭搜索要回到那里。 */
     private val modeBeforeSearch = mutableStateOf(ViewMode.DAY)
     private val searchScope = mutableStateOf(SearchScope.ACTIVE)
+
+    /** 搜索页的输入与分段。同样放在 Activity 上,切后台回来还在。 */
+    private val searchQuery = mutableStateOf("")
+    private val searchGroup = mutableStateOf(TimeGroup.HOUR)
+    private val searchHits = mutableStateOf<List<SearchHit>>(emptyList())
 
     /** 这次切后台是我们自己弹了文件选择器,不要上锁。 */
     private var skipNextLock = false
@@ -171,11 +178,19 @@ class MainActivity : FragmentActivity() {
                     var modeBeforeSearch by this@MainActivity.modeBeforeSearch
                     var searchScope by this@MainActivity.searchScope
 
+                    /** 关闭搜索:按钮和返回键走同一条路,行为一致。 */
+                    fun closeSearch() {
+                        searchQuery.value = ""
+                        searchGroup.value = TimeGroup.HOUR
+                        searchHits.value = emptyList()
+                        mode = modeBeforeSearch
+                    }
+
                     // 返回键沿着层级往回退:年 → 月 → 日 → 退出;回收站退回日视图
                     BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
                     BackHandler(enabled = mode == ViewMode.TRASH) { mode = modeBeforeTrash }
-                    BackHandler(enabled = mode == ViewMode.SEARCH) { mode = modeBeforeSearch }
+                    BackHandler(enabled = mode == ViewMode.SEARCH) { closeSearch() }
 
                     /** 日 → 月:跨过隐私边界,要指纹。没有指纹的设备直接放行。 */
                     fun openMonth() {
@@ -283,7 +298,13 @@ class MainActivity : FragmentActivity() {
 
                         ViewMode.SEARCH -> SearchScreen(
                             scope = searchScope,
-                            onClose = { mode = modeBeforeSearch },
+                            query = searchQuery.value,
+                            onQueryChange = { searchQuery.value = it },
+                            group = searchGroup.value,
+                            onGroupChange = { searchGroup.value = it },
+                            hits = searchHits.value,
+                            onHitsChange = { searchHits.value = it },
+                            onClose = { closeSearch() },
                         )
                     }
                     }
