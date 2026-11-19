@@ -49,6 +49,13 @@ private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy�
 fun NoteEditHistoryDialog(
     edits: List<NoteEdit>,
     onDismiss: () -> Unit,
+    /**
+     * 要不要显示"用时"。
+     *
+     * 记事有"开始写 → 保存"这段时间,待办没有 —— 待办只记得改动发生在哪一刻。
+     * 所以待办复用这个弹窗时把它关掉。
+     */
+    showDuration: Boolean = true,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -103,6 +110,7 @@ fun NoteEditHistoryDialog(
                                 edit = edit,
                                 dateColumn = dateColumn,
                                 timeStyle = timeStyle,
+                                showDuration = showDuration,
                             )
                         }
                     }
@@ -113,7 +121,12 @@ fun NoteEditHistoryDialog(
 }
 
 @Composable
-private fun EditRow(edit: NoteEdit, dateColumn: Dp, timeStyle: TextStyle) {
+private fun EditRow(
+    edit: NoteEdit,
+    dateColumn: Dp,
+    timeStyle: TextStyle,
+    showDuration: Boolean,
+) {
     val startDate: LocalDate = edit.startedAt.toLocalDate()
     val endDate: LocalDate = edit.savedAt.toLocalDate()
     val seconds = Duration.between(edit.startedAt, edit.savedAt).seconds
@@ -124,6 +137,9 @@ private fun EditRow(edit: NoteEdit, dateColumn: Dp, timeStyle: TextStyle) {
             .fillMaxWidth()
             .padding(vertical = 10.dp),
     ) {
+        // 创建那一条没有"开始编辑"的一刻,两条时间相同 —— 只写一个
+        val createdOnly = edit.startedAt == edit.savedAt
+
         Row {
             Text(
                 text = startDate.format(DATE_FORMAT),
@@ -139,32 +155,36 @@ private fun EditRow(edit: NoteEdit, dateColumn: Dp, timeStyle: TextStyle) {
                 color = muted,
             )
         }
-        Row {
-            // 同一天就不重复写日期,但要让出同样的宽度,时间才对得齐。
-            // 占位必须用 Spacer:空字符串的 Text 不一定会撑满给定宽度。
-            if (endDate == startDate) {
-                Spacer(Modifier.width(dateColumn))
-            } else {
+        if (!createdOnly) {
+            Row {
+                // 同一天就不重复写日期,但要让出同样的宽度,时间才对得齐。
+                // 占位必须用 Spacer:空字符串的 Text 不一定会撑满给定宽度。
+                if (endDate == startDate) {
+                    Spacer(Modifier.width(dateColumn))
+                } else {
+                    Text(
+                        text = endDate.format(DATE_FORMAT),
+                        style = timeStyle,
+                        color = muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.width(dateColumn),
+                    )
+                }
                 Text(
-                    text = endDate.format(DATE_FORMAT),
+                    text = edit.savedAt.format(TIME_FORMAT),
                     style = timeStyle,
                     color = muted,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.width(dateColumn),
                 )
+                Spacer(Modifier.weight(1f))
+                if (showDuration) {
+                    Text(
+                        text = "用时 $seconds 秒",
+                        style = timeStyle,
+                        color = muted,
+                    )
+                }
             }
-            Text(
-                text = edit.savedAt.format(TIME_FORMAT),
-                style = timeStyle,
-                color = muted,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = "用时 $seconds 秒",
-                style = timeStyle,
-                color = muted,
-            )
         }
         Spacer(Modifier.size(5.dp))
         Text(

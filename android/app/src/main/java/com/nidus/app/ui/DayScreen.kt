@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nidus.app.data.NoteRepository
+import com.nidus.app.data.TodoRepository
 import com.nidus.app.ui.model.Note
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -93,6 +97,7 @@ fun DayScreen(
     onJumpToToday: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenTodo: () -> Unit,
     onRequestExport: (String) -> Unit,
     /** 用户选好、但还没输口令的备份文件;非空时弹口令框。 */
     pendingRestoreFile: Uri?,
@@ -203,6 +208,22 @@ fun DayScreen(
         )
     }
 
+    /** 进待办页。待办本身就是"我什么时候要做什么",要验证。 */
+    fun openTodo() {
+        val activity = context.findFragmentActivity()
+        if (activity == null || !canUseBiometric(context)) {
+            onOpenTodo()
+            return
+        }
+        promptBiometric(
+            activity = activity,
+            title = "待办",
+            subtitle = "验证指纹后查看待办",
+            onSuccess = { onOpenTodo() },
+            onFail = { },
+        )
+    }
+
     /** 恢复:先验证指纹,再去选文件;选完文件才问口令。 */    fun requestRestore() {
         val activity = context.findFragmentActivity()
         if (activity == null || !canUseBiometric(context)) {
@@ -217,6 +238,12 @@ fun DayScreen(
             onFail = { },
         )
     }
+
+    // ---- 从记事派生的待办 ----
+    var todoSource by remember { mutableStateOf<Note?>(null) }
+    val todoRepository = remember { TodoRepository(context) }
+    // 分隔线在屏幕上的位置,待办卡片的上沿跟着它走
+    var sheetTopPx by remember { mutableStateOf(0f) }
 
     // ---- 编辑记录弹窗:非空时显示 ----
     var historyNoteId by remember { mutableStateOf<String?>(null) }
@@ -358,8 +385,9 @@ fun DayScreen(
             } else {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
             }
-            // 上「倒计时」、下「待办」还没做
-            RingSector.UP, RingSector.DOWN -> Unit
+            // 上「倒计时」暂时空着(留给「纪念」);下「待办」从这条记事派生一件待办
+            RingSector.DOWN -> todoSource = target
+            RingSector.UP -> Unit
         }
     }
 
@@ -405,28 +433,51 @@ fun DayScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 向左滑 → 待办页。要从屏幕中间滑,贴右边缘会被系统返回手势吃掉。
+            .pointerInput(Unit) {
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        if (total < -80.dp.toPx()) openTodo()
+                        total = 0f
+                    },
+                    onDragCancel = { total = 0f },
+                    onHorizontalDrag = { _, delta -> total += delta },
+                )
+            },
+    ) {
         Scaffold { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                DayHeader(
-                    date = date,
-                    onExportAll = { requestExport() },
-                    onRestore = { requestRestore() },
-                    // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
-                    onLongPress = {
-                        // 圆环开着时不响应日期长按,避免两个操作同时生效
-                        if (ringNoteId == null) {
-                            vibrator?.vibrate(
-                                VibrationEffect.createOneShot(80, 255)
-                            )
-                            onLongPressDate()
-                        }
+                // 量出头部(含分隔线)在屏幕上的下沿,待办卡片从这条线下面开始
+                Box(
+                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                        sheetTopPx = coordinates.positionInRoot().y + coordinates.size.height
                     },
-                )
+                ) {
+                    DayHeader(
+                        date = date,
+                        onExportAll = { requestExport() },
+                        onRestore = { requestRestore() },
+                        // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
+                        onLongPress = {
+                            // 圆环开着时不响应日期长按,避免两个操作同时生效
+                            if (ringNoteId == null) {
+                                vibrator?.vibrate(
+                                    VibrationEffect.createOneShot(80, 255)
+                                )
+                                onLongPressDate()
+                            }
+                        },
+                    )
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -569,7 +620,30 @@ fun DayScreen(
                 enabled = RingEnabled(
                     // 「编辑」不可用的三种情况:历史视图;正在改另一条;正在写新草稿
                     edit = isToday && editingNoteId == null && !editing,
+                    // 从这条记事派生一件待办
+                    todo = true,
                 ),
+            )
+        }
+
+        // 从这条记事派生一件待办
+        todoSource?.let { source ->
+            TodoSheet(
+                title = "新建待办",
+                initialText = source.content,
+                initialDue = null,
+                topInsetPx = sheetTopPx,
+                onDismiss = { todoSource = null },
+                onConfirm = { text, due ->
+                    val noteId = source.id
+                    todoSource = null
+                    if (text.isNotBlank()) {
+                        scope.launch {
+                            todoRepository.create(text, due, noteId)
+                            Toast.makeText(context, "已加入待办", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
             )
         }
 

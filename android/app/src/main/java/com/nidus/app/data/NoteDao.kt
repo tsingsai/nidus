@@ -64,6 +64,10 @@ abstract class NoteDao {
 
     // ---- 回收站 ----
 
+    /** 累加"真正花掉的时间"。每保存一版就加这一次的用时。 */
+    @Query("UPDATE note SET active_seconds = active_seconds + :delta WHERE id = :id")
+    abstract suspend fun addActiveSeconds(id: String, delta: Long)
+
     /** 回收站里的记事,最近删除的排在前面。 */
     @Query("SELECT * FROM note WHERE deleted_at > 0 ORDER BY deleted_at DESC")
     abstract fun observeTrash(): Flow<List<NoteEntity>>

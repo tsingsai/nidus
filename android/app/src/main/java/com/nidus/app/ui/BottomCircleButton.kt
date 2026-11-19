@@ -34,6 +34,12 @@ import kotlinx.coroutines.delay
 private val BASE_SIZE = 56.dp
 private val END_RADIUS = 14.dp
 
+/** 底部圆按钮的直径。别处要给它让位置时用这个,不要另写一个数。 */
+val BOTTOM_BUTTON_SIZE: Dp = BASE_SIZE
+
+/** 圆按钮离屏幕边缘的内边距。 */
+val BOTTOM_BUTTON_MARGIN = 16.dp
+
 /**
  * 屏幕底部的圆按钮。
  *

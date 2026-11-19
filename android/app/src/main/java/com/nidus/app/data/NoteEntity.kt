@@ -24,6 +24,12 @@ data class NoteEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "saved_at") val savedAt: Long,
     @ColumnInfo(name = "edit_count") val editCount: Int = 0,
+    /**
+     * 写这条记事**真正花掉的总秒数** —— 每一版(从开始写到保存)的用时累加。
+     *
+     * 不是"最近保存 − 创建":那样会把中间不写东西的几小时、几天也算进去。
+     */
+    @ColumnInfo(name = "active_seconds") val activeSeconds: Long = 0,
     @ColumnInfo(name = "deleted_at") val deletedAt: Long = 0,
     @ColumnInfo(name = "owner_id") val ownerId: String = "local",
 )

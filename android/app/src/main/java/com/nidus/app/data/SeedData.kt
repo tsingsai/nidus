@@ -1,5 +1,6 @@
 package com.nidus.app.data
 
+import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
@@ -34,11 +35,20 @@ object SeedData {
 
     suspend fun seedIfEmpty(db: NidusDatabase) {
         val dao = db.noteDao()
-        if (dao.count() > 0) return
+        val now = LocalDateTime.now()
 
+        if (dao.count() == 0) {
+            seedNotes(dao, now)
+        }
+        val todoDao = db.todoDao()
+        if (todoDao.count() == 0) {
+            seedTodos(dao, todoDao, now)
+        }
+    }
+
+    private suspend fun seedNotes(dao: NoteDao, now: LocalDateTime) {
         val random = Random(20261111) // 固定种子,每次造出来的一样,方便对照
         val zone = ZoneId.systemDefault()
-        val now = LocalDateTime.now()
 
         var index = 1
         var month = START_MONTH
@@ -87,6 +97,8 @@ object SeedData {
         var content = "测试 #$index " + TEMPLATES[random.nextInt(TEMPLATES.size)]
         var started = createdAt
         var savedAt = createdAt.plusSeconds(random.nextLong(20, 900))
+        // 每一版的用时累加,和正式保存时算的是同一件事
+        var activeSeconds = Duration.between(createdAt, savedAt).seconds
 
         // 第一版:最初写下的那一次
         dao.insertEdit(
@@ -103,6 +115,7 @@ object SeedData {
         repeat(editCount) { i ->
             started = savedAt.plusSeconds(random.nextLong(120, 7200))
             savedAt = started.plusSeconds(random.nextLong(20, 600))
+            activeSeconds += Duration.between(started, savedAt).seconds
             content += "(改${i + 1})"
             dao.insertEdit(
                 NoteEditEntity(
@@ -122,9 +135,92 @@ object SeedData {
                 createdAt = createdAt.toMillis(zone),
                 savedAt = savedAt.toMillis(zone),
                 editCount = editCount,
+                activeSeconds = activeSeconds,
             )
         )
     }
+    /**
+     * 造一批待办,专门覆盖"剩余时间"的每一种显示:
+     *
+     *   几小时  /  几天  /  一个月  /  一年  /  已逾期  /  不设日期  /  已完成
+     */
+    private suspend fun seedTodos(
+        noteDao: NoteDao,
+        todoDao: TodoDao,
+        now: LocalDateTime,
+    ) {
+        val zone = ZoneId.systemDefault()
+        // 挑几条记事当来源,让 📎 有东西可挂
+        val noteIds = noteDao.allNotes().take(12).map { it.id }
+
+        TODO_SEEDS.forEachIndexed { i, seed ->
+            val id = UUID.randomUUID().toString()
+            val createdAt = now.minusDays((60L - i * 3).coerceAtLeast(0))
+            val due = seed.dueHours?.let { now.plusHours(it) }
+            val dueMillis = due?.toMillis(zone) ?: 0L
+            val noteId = if (seed.linkNote && noteIds.isNotEmpty()) {
+                noteIds[i % noteIds.size]
+            } else {
+                null
+            }
+
+            todoDao.create(
+                todo = TodoEntity(
+                    id = id,
+                    noteId = noteId,
+                    text = seed.text,
+                    due = dueMillis,
+                    done = seed.done,
+                    createdAt = createdAt.toMillis(zone),
+                    savedAt = createdAt.toMillis(zone),
+                ),
+                firstEdit = TodoEditEntity(
+                    id = UUID.randomUUID().toString(),
+                    todoId = id,
+                    text = seed.text,
+                    due = dueMillis,
+                    startedAt = createdAt.toMillis(zone),
+                    savedAt = createdAt.toMillis(zone),
+                ),
+            )
+        }
+    }
+
+    private data class TodoSeed(
+        val text: String,
+        /** 距离现在多少小时;null = 不设日期。负数表示已逾期。 */
+        val dueHours: Long?,
+        val done: Boolean,
+        /** 是否挂到某条记事上(背面显示 📎)。 */
+        val linkNote: Boolean,
+    )
+
+    private val TODO_SEEDS = listOf(
+        // 几小时内
+        TodoSeed("再吃一次面", 2, false, true),
+        TodoSeed("约理发", 6, false, false),
+        // 几天
+        TodoSeed("写周报", 24, false, true),
+        TodoSeed("还书", 24 * 3, false, true),
+        TodoSeed("交房租", 24 * 12, false, false),
+        // 一个月
+        TodoSeed("体检", 24 * 45, false, true),
+        // 一年
+        TodoSeed("学一句日语", 24 * 400, false, false),
+        // 已逾期
+        TodoSeed("看牙", -24 * 3, false, true),
+        TodoSeed("续借图书馆的书", -24 * 400, false, false),
+        // 不设日期
+        TodoSeed("给妈妈打电话", null, false, false),
+        TodoSeed("买猫粮", null, false, true),
+        TodoSeed("整理书架", null, false, false),
+        // 已完成
+        TodoSeed("整理照片", null, true, true),
+        TodoSeed("换手机壳", 24 * 7, true, false),
+        TodoSeed("洗车", null, true, false),
+        // 刚建的一条(背面显示"还剩几小时几分几秒")
+        TodoSeed("吃药", 3, false, true),
+    )
 }
 
 private fun LocalDateTime.toMillis(zone: ZoneId): Long =

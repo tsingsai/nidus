@@ -99,46 +99,12 @@ fun NoteBubble(
     onLongPressBack: () -> Unit,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    /** 背面画一个回形针(回收站里用)。暂时只画,点了不响应。 */
+    showClip: Boolean = false,
     /** 正面下方额外的按钮(回收站用它放「恢复」「彻底删除」)。 */
     frontActions: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val rotation: Float by animateFloatAsState(
-        targetValue = if (flipped) 180f else 0f,
-        animationSpec = tween(durationMillis = 260),
-        label = "note-flip",
-    )
-    val scale: Float by animateFloatAsState(
-        targetValue = if (highlighted) 1.03f else 1f,
-        animationSpec = tween(durationMillis = 160),
-        label = "note-scale",
-    )
-    val background by animateColorAsState(
-        targetValue = if (highlighted) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        animationSpec = tween(durationMillis = 160),
-        label = "note-bg",
-    )
-
-    // 用来把气泡内的坐标换算成屏幕坐标,圆环要画在屏幕上
-    val coordinates = remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val toRoot: (Offset) -> Offset = { local ->
-        coordinates.value?.localToRoot(local) ?: local
-    }
-
-    // 手势块只在首次组合时创建一次,直接抓参数会拿到旧值。
-    // rememberUpdatedState 保证回调里读到的永远是最新的那一份。
-    val currentOnToggle by rememberUpdatedState(onToggle)
-    val currentOnRingStart by rememberUpdatedState(onRingStart)
-    val currentOnRingMove by rememberUpdatedState(onRingMove)
-    val currentOnRingEnd by rememberUpdatedState(onRingEnd)
-    val currentOnRingCancel by rememberUpdatedState(onRingCancel)
-    val currentOnLongPressBack by rememberUpdatedState(onLongPressBack)
-    val currentFlipped by rememberUpdatedState(flipped)
-
     // 触发区的两条界限:按**真实字号**量出来,不写死 dp。
     // 系统字体变大、换字体、换手机,量出来的宽度都会跟着变。
     val textMeasurer = rememberTextMeasurer()
@@ -164,71 +130,38 @@ fun NoteBubble(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                rotationX = rotation
-                cameraDistance = 16f * density
-                scaleX = scale
-                scaleY = scale
+    Bubble(
+        flipped = flipped,
+        highlighted = highlighted,
+        dimmed = dimmed,
+        onTap = onToggle,
+        onLongPressStart = { position ->
+            // 正面:长按出圆环;背面:长按打开编辑记录
+            if (flipped) onRingStart(position) else onLongPressBack()
+        },
+        onLongPressMove = onRingMove,
+        onLongPressEnd = onRingEnd,
+        onLongPressCancel = onRingCancel,
+        // 正面只认中间那段(按到两侧的文字上不算);背面整条都可以
+        longPressFilter = { offset, size ->
+            if (flipped) {
+                val rightPx = size.width - bandRightInsetPx
+                offset.x >= bandLeftPx && offset.x <= rightPx
+            } else {
+                true
             }
-            .alpha(if (dimmed) 0.32f else 1f)
-            .onGloballyPositioned { coordinates.value = it }
-            .clip(RoundedCornerShape(14.dp))
-            .background(background)
-            .pointerInput(note.id) {
-                detectTapGestures(
-                    onTap = { currentOnToggle() },
-                    // 长按交给下面的拖动手势;这里给个空实现,避免长按又被当成点击
-                    onLongPress = { },
-                )
-            }
-            .pointerInput(note.id, bandLeftPx, bandRightInsetPx) {
-                // 只有落在两条界限之间才认这次长按;按到两侧的文字上不算
-                var active = false
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { offset ->
-                        if (currentFlipped) {
-                            // 正面:只有两条界限之间那段算触发区,长按出圆环
-                            val rightPx = size.width - bandRightInsetPx
-                            active = offset.x >= bandLeftPx && offset.x <= rightPx
-                            if (active) currentOnRingStart(toRoot(offset))
-                        } else {
-                            // 背面:整条气泡都能长按,打开编辑记录
-                            active = false
-                            currentOnLongPressBack()
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        if (active) currentOnRingMove(toRoot(change.position))
-                    },
-                    onDragEnd = {
-                        if (active) currentOnRingEnd()
-                        active = false
-                    },
-                    onDragCancel = {
-                        if (active) currentOnRingCancel()
-                        active = false
-                    },
-                )
-            }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-    ) {
-        // 0~90 度时看到背面;超过 90 度翻到正面,再把内容自身转 180 度,避免镜像
-        if (rotation <= 90f) {
-            NoteBackInfoRow(note)
-        } else {
-            Box(Modifier.graphicsLayer { rotationX = 180f }) {
-                FrontFace(
-                    note = note,
-                    expanded = expanded,
-                    onToggleExpand = onToggleExpand,
-                    actions = frontActions,
-                )
-            }
-        }
-    }
+        },
+        back = { NoteBackInfoRow(note, showClip) },
+        front = {
+            FrontFace(
+                note = note,
+                expanded = expanded,
+                onToggleExpand = onToggleExpand,
+                actions = frontActions,
+            )
+        },
+        modifier = modifier,
+    )
 }
 
 /**
@@ -238,7 +171,7 @@ fun NoteBubble(
  * 两边各写一遍"看起来一样"的布局,迟早会走样。
  */
 @Composable
-fun NoteBackInfoRow(note: Note) {
+fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -284,6 +217,15 @@ fun NoteBackInfoRow(note: Note) {
             )
         }
         Spacer(Modifier.weight(1f))
+        if (showClip) {
+            // 回形针:表示它和某一天的页面有关。点了暂时不响应。
+            Text(
+                text = "📎",
+                style = labelStyle,
+                color = muted,
+            )
+            Spacer(Modifier.size(6.dp))
+        }
         Text(
             text = charCount(note.content).toString(),
             style = MaterialTheme.typography.labelSmall,
@@ -310,7 +252,8 @@ private fun FrontFace(
     onToggleExpand: () -> Unit,
     actions: (@Composable () -> Unit)? = null,
 ) {
-    val seconds = Duration.between(note.createdAt, note.savedAt).seconds
+    // 每一版的用时累加,不是"首尾相减" —— 中间不写东西的时间不算
+    val seconds = note.activeSeconds
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     // 这段正文是不是超过两行(排完版才知道,所以靠 hasVisualOverflow 判断)

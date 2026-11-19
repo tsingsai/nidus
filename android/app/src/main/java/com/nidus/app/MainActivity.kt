@@ -24,6 +24,7 @@ import com.nidus.app.ui.DayScreen
 import com.nidus.app.ui.MonthScreen
 import com.nidus.app.ui.SearchScreen
 import com.nidus.app.ui.TimeGroup
+import com.nidus.app.ui.TodoScreen
 import com.nidus.app.ui.TrashScreen
 import com.nidus.app.ui.YearScreen
 import com.nidus.app.ui.model.SearchHit
@@ -38,7 +39,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /** 当前看到的是哪一层。日 → 月 → 年,一层比一层粗;回收站是单独的一页。 */
-private enum class ViewMode { DAY, MONTH, YEAR, TRASH, SEARCH }
+private enum class ViewMode { DAY, MONTH, YEAR, TRASH, SEARCH, TODO }
 
 class MainActivity : FragmentActivity() {
 
@@ -191,6 +192,7 @@ class MainActivity : FragmentActivity() {
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
                     BackHandler(enabled = mode == ViewMode.TRASH) { mode = modeBeforeTrash }
                     BackHandler(enabled = mode == ViewMode.SEARCH) { closeSearch() }
+                    BackHandler(enabled = mode == ViewMode.TODO) { mode = ViewMode.DAY }
 
                     /** 日 → 月:跨过隐私边界,要指纹。没有指纹的设备直接放行。 */
                     fun openMonth() {
@@ -226,6 +228,7 @@ class MainActivity : FragmentActivity() {
                                 searchScope = SearchScope.ACTIVE
                                 mode = ViewMode.SEARCH
                             },
+                            onOpenTodo = { mode = ViewMode.TODO },
                             onRequestExport = { passphrase ->
                                 pendingPassphrase = passphrase
                                 // 文件选择器会让本页进入后台,这一次不要上锁
@@ -305,6 +308,11 @@ class MainActivity : FragmentActivity() {
                             hits = searchHits.value,
                             onHitsChange = { searchHits.value = it },
                             onClose = { closeSearch() },
+                        )
+
+                        ViewMode.TODO -> TodoScreen(
+                            onExit = { mode = ViewMode.DAY },
+                            onOpenNote = { },
                         )
                     }
                     }

@@ -23,7 +23,8 @@ import java.util.UUID
  */
 class NoteRepository(context: Context) {
 
-    private val dao: NoteDao = NidusDatabase.get(context).noteDao()
+    private val database: NidusDatabase = NidusDatabase.get(context)
+    private val dao: NoteDao = database.noteDao()
 
     /**
      * 某一天的记事,按时间正序。
@@ -141,6 +142,8 @@ class NoteRepository(context: Context) {
 
     /** 彻底删除一条 —— 正文和版本记录一起清掉,不可恢复。 */
     suspend fun purge(id: String) {
+        // 从这条记事派生的待办要保留,只断开来源
+        database.todoDao().detachFromNote(id)
         dao.purge(id)
     }
 
@@ -168,6 +171,8 @@ class NoteRepository(context: Context) {
                 createdAt = createdAtMillis,
                 savedAt = savedAt,
                 editCount = 0,
+                // 这一版从"开始写"到"保存"
+                activeSeconds = ((savedAt - createdAtMillis) / 1000).coerceAtLeast(0),
             )
         )
         dao.insertEdit(
@@ -191,6 +196,8 @@ class NoteRepository(context: Context) {
     suspend fun update(id: String, content: String, startedAtMillis: Long) {
         val savedAt = System.currentTimeMillis()
         dao.updateContent(id = id, content = content, savedAt = savedAt)
+        // 只把这**一次**写的时间加进去,不是"首尾相减"
+        dao.addActiveSeconds(id, ((savedAt - startedAtMillis) / 1000).coerceAtLeast(0))
         dao.insertEdit(
             NoteEditEntity(
                 id = UUID.randomUUID().toString(),
@@ -211,6 +218,7 @@ private fun NoteEntity.toNote(): Note {
         savedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(savedAt), zone),
         editCount = editCount,
         content = content,
+        activeSeconds = activeSeconds,
     )
 }
 

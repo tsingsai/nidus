@@ -15,4 +15,6 @@ data class Note(
     val savedAt: LocalDateTime,
     val editCount: Int,
     val content: String,
+    /** 写这条记事真正花掉的秒数:每一版用时的累加。 */
+    val activeSeconds: Long = 0,
 )

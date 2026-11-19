@@ -61,6 +61,10 @@ data class RingEnabled(
     val export: Boolean = true,
     val edit: Boolean = true,
     val delete: Boolean = true,
+    /** 下扇区:非待办的记事是「从它派生一件待办」;待办上是勾选完成。 */
+    val todo: Boolean = false,
+    /** 下扇区那个格子上写的字。随对象变:待办 / 已完成 / 取消完成。 */
+    val todoLabel: String = "待办",
 )
 
 /**
@@ -119,14 +123,15 @@ fun NoteRingMenu(
         val labels = listOf(
             Triple(RingSector.UP, "倒计时", Offset(0f, -midRadius)),
             Triple(RingSector.RIGHT, if (upgraded) "删除" else "编辑", Offset(midRadius, 0f)),
-            Triple(RingSector.DOWN, "待办", Offset(0f, midRadius)),
+            Triple(RingSector.DOWN, enabled.todoLabel, Offset(0f, midRadius)),
             Triple(RingSector.LEFT, if (upgraded) "导出" else "复制", Offset(-midRadius, 0f)),
         )
         labels.forEach { (sector, text, offset) ->
             val available = when (sector) {
                 RingSector.RIGHT -> if (upgraded) enabled.delete else enabled.edit
                 RingSector.LEFT -> if (upgraded) enabled.export else enabled.copy
-                RingSector.UP, RingSector.DOWN -> false
+                RingSector.DOWN -> enabled.todo
+                RingSector.UP -> false
             }
             val style = if (available) {
                 labelStyle
