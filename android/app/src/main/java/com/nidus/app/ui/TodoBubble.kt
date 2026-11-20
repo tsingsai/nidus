@@ -42,7 +42,6 @@ fun TodoBubble(
     highlighted: Boolean,
     dimmed: Boolean,
     onToggleFlip: () -> Unit,
-    onToggleDone: () -> Unit,
     onLongPressBack: () -> Unit,
     onRingStart: (Offset) -> Unit,
     onRingMove: (Offset) -> Unit,
@@ -70,7 +69,7 @@ fun TodoBubble(
         onLongPressEnd = onRingEnd,
         onLongPressCancel = onRingCancel,
         back = { TodoBack(todo, now) },
-        front = { TodoFront(todo, onToggleDone) },
+        front = { TodoFront(todo) },
     )
 }
 
@@ -117,33 +116,16 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
 private fun dueLabel(due: LocalDateTime): String = due.format(DUE_DATE_TIME)
 
 @Composable
-private fun TodoFront(todo: Todo, onToggleDone: () -> Unit) {
+private fun TodoFront(todo: Todo) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 方框就在文字左边,点它勾掉 / 取消
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClick = onToggleDone)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        ) {
-            Text(
-                text = if (todo.done) "☑" else "□",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.size(10.dp))
+        // 暂时不显示完成状态:已完成的整套逻辑还没定
         Text(
             text = todo.text,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (todo.done) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
     }

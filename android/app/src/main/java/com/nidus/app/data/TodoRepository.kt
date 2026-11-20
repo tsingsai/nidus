@@ -51,7 +51,9 @@ class TodoRepository(context: Context) {
                         ZoneId.systemDefault(),
                     ),
                     savedAt = moment,
-                    content = if (due == null) edit.text else "${edit.text}（${due.format(VERSION_DUE)}）",
+                    content = edit.text,
+                    // 到期时间不再塞进正文,而是交给弹窗嵌进分割线里
+                    dueLabel = due?.format(VERSION_DUE),
                 )
             }
         }

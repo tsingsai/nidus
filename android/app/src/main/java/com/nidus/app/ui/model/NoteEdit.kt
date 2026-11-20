@@ -12,4 +12,12 @@ data class NoteEdit(
     val startedAt: LocalDateTime,
     val savedAt: LocalDateTime,
     val content: String,
+    /**
+     * 这一版的到期时间(待办用)。不为空时,版本之间那条分割线会把日期嵌进线里:
+     *
+     *     -------- 2027年08月02日 16:11:11 --------
+     *
+     * 记事的版本没有这个概念,留空即可。
+     */
+    val dueLabel: String? = null,
 )

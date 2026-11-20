@@ -13,10 +13,14 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,38 +28,39 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-/** 日期快捷项。选中的高亮。 */
-private data class DueOption(val label: String, val days: Long?)
+/** 日期快捷项。全部是"加 N 天",不做月份运算,没有月末歧义。 */
+private data class DueOption(val label: String, val days: Long)
 
 private val DUE_OPTIONS = listOf(
     DueOption("今天", 0),
     DueOption("明天", 1),
-    DueOption("一周后", 7),
-    DueOption("一个月后", 30),
-    DueOption("100天", 100),
-    DueOption("一年后", 365),
+    DueOption("7天后", 7),
+    DueOption("21天后", 21),
+    DueOption("30天后", 30),
+    DueOption("100天后", 100),
+    DueOption("365天后", 365),
 )
-
-/** 到期日定在当天 23:59:59 —— 这样"今天到期"一整天都算没到期。 */
-private fun LocalDate.endOfDay(): LocalDateTime = atTime(LocalTime.of(23, 59, 59))
 
 private val SHEET_DUE: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy年M月d日 EEE")
@@ -63,9 +68,11 @@ private val SHEET_DUE: DateTimeFormatter =
 /**
  * 新建 / 编辑待办的卡片。
  *
- * 上下两条边界**都是量出来的**,不写死:
- *   上沿 = 调用方量到的分隔线位置 [topInsetPx]
- *   下沿 = 系统导航栏 + 底部圆按钮的高度与内边距
+ * 日期和时间是**分开的两块**:
+ *   日期 —— 快捷项(全部是加 N 天)+ 自定义
+ *   时间 —— 时 / 分 / 秒 三列,默认 12:00:00
+ *
+ * 上下两条边界都是量出来的(见调用方传进来的 [topInsetPx])。
  */
 @Composable
 fun TodoSheet(
@@ -74,34 +81,48 @@ fun TodoSheet(
     initialDue: LocalDateTime?,
     /** 卡片上沿的 y 坐标(px),由调用方量出来。 */
     topInsetPx: Float,
+    /** 编辑已有的待办时为 true —— 已经逾期的东西要允许改。 */
+    isEdit: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (text: String, due: LocalDateTime?) -> Unit,
 ) {
     val density = LocalDensity.current
-    // 下沿让出:系统导航栏 + 圆按钮 + 它的内边距 + 一点缝。
-    // 全部从实际组件和实际系统栏推出来,不写死。
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomGap = navInset + BOTTOM_BUTTON_SIZE + BOTTOM_BUTTON_MARGIN * 2
 
     val context = LocalContext.current
     var text by remember(initialText) { mutableStateOf(initialText) }
-    var due by remember(initialDue) { mutableStateOf(initialDue) }
-    // 这个日期是不是用日历挑的(不在快捷项里)—— 决定「选日期」那个按钮高不高亮
+    var date by remember(initialDue) { mutableStateOf(initialDue?.toLocalDate()) }
+    var hour by remember(initialDue) { mutableStateOf(initialDue?.hour ?: 12) }
+    var minute by remember(initialDue) { mutableStateOf(initialDue?.minute ?: 0) }
+    var second by remember(initialDue) { mutableStateOf(initialDue?.second ?: 0) }
+    // 这个日期是不是用日历挑的(不在快捷项里)—— 决定「自定义」那个按钮高不高亮
     var exactPicked by remember(initialDue) {
         mutableStateOf(
             initialDue != null && DUE_OPTIONS.none { option ->
-                option.days?.let { LocalDate.now().plusDays(it).endOfDay() } == initialDue
+                LocalDate.now().plusDays(option.days) == initialDue.toLocalDate()
             }
         )
     }
 
-    // 点「选日期」时用系统日历;其余都是快捷项
+    val due: LocalDateTime? = date?.atTime(LocalTime.of(hour, minute, second))
+
+    // 每秒重算一次"现在" —— 停在卡片里不动,时间照样往前走,
+    // 本来还没过的时间点会慢慢变成过去,提示要自己冒出来。
+    val now by produceState(initialValue = LocalDateTime.now()) {
+        while (true) {
+            delay(1000)
+            value = LocalDateTime.now()
+        }
+    }
+    val overdue = due != null && due.isBefore(now)
+
     fun pickExactDate() {
-        val base = due?.toLocalDate() ?: LocalDate.now()
+        val base = date ?: LocalDate.now()
         DatePickerDialog(
             context,
             { _, year, month, day ->
-                due = LocalDate.of(year, month + 1, day).endOfDay()
+                date = LocalDate.of(year, month + 1, day)
                 exactPicked = true
             },
             base.year,
@@ -121,16 +142,11 @@ fun TodoSheet(
                 .align(Alignment.TopEnd)
                 .fillMaxHeight()
                 .width(300.dp)
-                // 上沿从分隔线下方开始,下沿停在圆按钮上方
-                .padding(
-                    top = with(density) { topInsetPx.toDp() },
-                    bottom = bottomGap,
-                )
+                .padding(top = with(density) { topInsetPx.toDp() }, bottom = bottomGap)
                 .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
                 .background(MaterialTheme.colorScheme.surface)
                 .clickable(enabled = false) { }
                 .padding(20.dp),
-            verticalArrangement = Arrangement.Top,
         ) {
             Text(text = title, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.size(16.dp))
@@ -151,9 +167,6 @@ fun TodoSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        imeAction = ImeAction.Done,
-                    ),
                     decorationBox = { inner ->
                         if (text.isEmpty()) {
                             Text(
@@ -167,28 +180,24 @@ fun TodoSheet(
                 )
             }
 
-            Spacer(Modifier.size(20.dp))
-            Text(
-                text = "日期",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.size(10.dp))
+            // ---- 日期 ----
+            Spacer(Modifier.size(18.dp))
+            SectionLabel("日期")
+            Spacer(Modifier.size(8.dp))
 
-            // 三列一行,列完为止 —— 不做横向滚动,免得划半天找不到
             DUE_OPTIONS.chunked(3).forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     row.forEach { option ->
-                        val target = option.days?.let { LocalDate.now().plusDays(it).endOfDay() }
+                        val target = LocalDate.now().plusDays(option.days)
                         DueChip(
                             label = option.label,
-                            selected = target != null && due == target && !exactPicked,
+                            selected = date == target && !exactPicked,
                             onClick = {
                                 exactPicked = false
-                                due = target
+                                date = target
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -203,31 +212,77 @@ fun TodoSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 DueChip(
-                    label = "选日期",
-                    // 用日历挑出来的日期不在快捷项里,这时高亮「选日期」
-                    selected = exactPicked && due != null,
+                    label = "自定义",
+                    selected = exactPicked && date != null,
                     onClick = { pickExactDate() },
                     modifier = Modifier.weight(1f),
                 )
                 DueChip(
-                    label = "不设",
-                    selected = due == null,
+                    label = "无",
+                    selected = date == null,
                     onClick = {
                         exactPicked = false
-                        due = null
+                        date = null
                     },
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.weight(1f))
             }
 
-            Spacer(Modifier.size(12.dp))
-            // 当前选中的到底是哪天 —— 用快捷项还是用日历,这里都会更新
+            Spacer(Modifier.size(10.dp))
             Text(
-                text = due?.format(SHEET_DUE) ?: "不设日期",
+                text = date?.format(SHEET_DUE) ?: "不设日期",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
+
+            // ---- 时间 ----
+            Spacer(Modifier.size(18.dp))
+            SectionLabel("时间", enabled = date != null)
+            Spacer(Modifier.size(8.dp))
+
+            // 没选日期时这一行整块灰掉:时间要挂在某一天上才有意义
+            val timeEnabled = date != null
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (timeEnabled) 1f else 0.35f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TimeWheel(
+                    values = (0..23).toList(),
+                    selected = hour,
+                    enabled = timeEnabled,
+                    onSelect = { hour = it },
+                    modifier = Modifier.weight(1f),
+                )
+                Text(":", style = MaterialTheme.typography.bodyLarge)
+                TimeWheel(
+                    values = (0..59).toList(),
+                    selected = minute,
+                    enabled = timeEnabled,
+                    onSelect = { minute = it },
+                    modifier = Modifier.weight(1f),
+                )
+                Text(":", style = MaterialTheme.typography.bodyLarge)
+                TimeWheel(
+                    values = (0..59).toList(),
+                    selected = second,
+                    enabled = timeEnabled,
+                    onSelect = { second = it },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (overdue) {
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = "这个时间已经过去了",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
 
             Spacer(Modifier.weight(1f))
             Row(
@@ -237,8 +292,78 @@ fun TodoSheet(
                 TextButton(onClick = onDismiss) { Text("取消") }
                 TextButton(
                     onClick = { onConfirm(text.trim(), due) },
-                    enabled = text.isNotBlank(),
+                    // 新建时不让设过去的时间;编辑时允许,否则逾期的条目就再也改不了了
+                    enabled = text.isNotBlank() && (isEdit || !overdue),
                 ) { Text("确定") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String, enabled: Boolean = true) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (enabled) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+        },
+    )
+}
+
+/**
+ * 一列数字:上下滚动,点一下选中。
+ *
+ * 选中的那一格底色加深,并且滚动到中间 —— 一眼看到当前值。
+ */
+@Composable
+private fun TimeWheel(
+    values: List<Int>,
+    selected: Int,
+    enabled: Boolean,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = selected)
+    Box(
+        modifier = modifier
+            .height(120.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        LazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            // 没选日期时不能滚
+            userScrollEnabled = enabled,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 42.dp),
+        ) {
+            items(values) { value ->
+                val isSelected = value == selected
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                Color.Transparent
+                            }
+                        )
+                        .clickable(enabled = enabled) { onSelect(value) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = value.toString().padStart(2, '0'),
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
     }

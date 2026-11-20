@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +67,25 @@ fun TodoScreen(
     val repository = remember { TodoRepository(context) }
     val todos by remember { repository.observeAll() }.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
+
+    // 滑入 / 滑出。验证在切换页面之前就做完了(见 DayScreen 的 openTodo),
+    // 所以动画开始时人已经验过了,不会再被系统弹窗打断。
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    var shown by remember { mutableStateOf(false) }
+    val offsetX by animateDpAsState(
+        targetValue = if (shown) 0.dp else screenWidth,
+        animationSpec = tween(durationMillis = 340),
+        label = "todo-slide",
+    )
+    fun close() {
+        if (!shown) return
+        shown = false
+        scope.launch {
+            delay(340)
+            onExit()
+        }
+    }
+    LaunchedEffect(Unit) { shown = true }
 
     // 待办默认**正面**(看得到要做什么)。所以记的是"哪些翻到了背面"。
     val backIds = remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -173,13 +196,16 @@ fun TodoScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // 向右滑退出 —— 和向左滑进来的方向对称
-            .pointerInput(Unit) {
+            .offset(x = offsetX)
+            // 向右滑退出 —— 和向左滑进来的方向对称。
+            // 卡片开着时不响应:正在填东西,不该被一次滑动带出去。
+            .pointerInput(creating, sheetTodo) {
+                if (creating || sheetTodo != null) return@pointerInput
                 var total = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { total = 0f },
                     onDragEnd = {
-                        if (total > 80.dp.toPx()) onExit()
+                        if (total > 80.dp.toPx()) close()
                         total = 0f
                     },
                     onDragCancel = { total = 0f },
@@ -272,14 +298,6 @@ fun TodoScreen(
                                     closeRing()
                                 }
                             },
-                            onToggleDone = {
-                                scope.launch {
-                                    repository.setDone(todo.id, !todo.done)
-                                    if (!todo.done) {
-                                        Toast.makeText(context, "已完成", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
                             onLongPressBack = {
                                 if (ringTodoId == null) historyTodoId = todo.id
                             },
@@ -313,7 +331,7 @@ fun TodoScreen(
             text = "退出",
             fontSize = 14.sp,
             dimmed = ringTodoId != null,
-            onClick = { if (ringTodoId == null) onExit() },
+            onClick = { if (ringTodoId == null) close() },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
@@ -336,7 +354,6 @@ fun TodoScreen(
         )
 
         if (ringTodoId != null) {
-            val ringTodo = todos.firstOrNull { it.id == ringTodoId }
             NoteRingMenu(
                 center = ringCenter,
                 selected = ringSector,
@@ -346,9 +363,8 @@ fun TodoScreen(
                     export = false,
                     edit = true,
                     delete = true,
-                    todo = true,
-                    // 待办上这一格按状态变字:没完成写「已完成」,已完成写「取消完成」
-                    todoLabel = if (ringTodo?.done == true) "取消完成" else "已完成",
+                    // 「已完成」整套逻辑还没定,先灰着
+                    todo = false,
                 ),
             )
         }
@@ -413,6 +429,7 @@ fun TodoScreen(
                 initialText = editing.text,
                 initialDue = editing.due,
                 topInsetPx = sheetTopPx,
+                isEdit = true,
                 onDismiss = { sheetTodo = null },
                 onConfirm = { text, due ->
                     val id = editing.id

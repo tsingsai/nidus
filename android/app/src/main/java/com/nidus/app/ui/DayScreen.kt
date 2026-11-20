@@ -437,7 +437,9 @@ fun DayScreen(
         modifier = Modifier
             .fillMaxSize()
             // 向左滑 → 待办页。要从屏幕中间滑,贴右边缘会被系统返回手势吃掉。
-            .pointerInput(Unit) {
+            // 正在写东西时不响应 —— 打字时手腕一偏不该跳走。
+            .pointerInput(editing) {
+                if (editing) return@pointerInput
                 var total = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { total = 0f },
