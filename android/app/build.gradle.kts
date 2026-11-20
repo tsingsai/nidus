@@ -22,9 +22,15 @@ android {
 
     buildTypes {
         release {
+            // 临时:借用调试签名,只为在本机装一次正式版看流畅度。
+            // 发布前必须删掉这两行,换成自己的 keystore ——
+            // 否则换签名时要卸载重装,数据会没。
+            signingConfig = signingConfigs.getByName("debug")
             optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+                // 暂时关掉:开启时 R8 会把 kotlin.** 一起改名,
+                // 启动就崩(IllegalAccessError: kotlin.collections.g ...)。
+                // 正式发布前要重新打开并配好规则。
+                enable = false
             }
         }
     }
