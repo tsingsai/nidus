@@ -10,15 +10,15 @@ import kotlinx.coroutines.flow.Flow
 /**
  * 待办表。
  *
- * 排序规则:**没完成的在前;有日期的在前;日期近的在前**。
- * 没日期的按创建时间从新到旧。
+ * 排序是**一条时间轴**:有到期日期的按到期时间从旧到新,
+ * 没日期的排在最后(按创建时间从新到旧)。
+ * **不按完成状态重排** —— 已完成的东西留在它原来的位置上,靠正反面区分。
  */
 @Dao
 abstract class TodoDao {
 
     @Query(
         "SELECT * FROM todo ORDER BY " +
-            "done ASC, " +
             "CASE WHEN due = 0 THEN 1 ELSE 0 END ASC, " +
             "due ASC, " +
             "created_at DESC"
@@ -37,6 +37,18 @@ abstract class TodoDao {
     /** 只改完成状态,不产生新版本 —— 勾一下不是"编辑"。 */
     @Query("UPDATE todo SET done = :done, saved_at = :savedAt WHERE id = :id")
     abstract suspend fun setDone(id: String, done: Boolean, savedAt: Long)
+
+    /** 勾掉 / 取消勾掉:改状态 + **追加一版**(和编辑一样留记录)。 */
+    @Transaction
+    open suspend fun setDoneWithVersion(
+        id: String,
+        done: Boolean,
+        savedAt: Long,
+        edit: TodoEditEntity,
+    ) {
+        setDone(id, done, savedAt)
+        insertEdit(edit)
+    }
 
     /** 改文字 / 日期。 */
     @Query("UPDATE todo SET text = :text, due = :due, saved_at = :savedAt WHERE id = :id")

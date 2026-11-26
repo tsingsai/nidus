@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -87,8 +88,35 @@ fun TodoScreen(
     }
     LaunchedEffect(Unit) { shown = true }
 
-    // 待办默认**正面**(看得到要做什么)。所以记的是"哪些翻到了背面"。
-    val backIds = remember { mutableStateOf<Set<String>>(emptySet()) }
+    // 默认面:未完成 → 正面,已完成 → 背面。
+    // 这里只记"被手动翻过的那些",没记的按完成状态走。
+    // true = 正面。
+    val faceOverrides = remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    // 长按 + 的三段:0 默认、1 全正面、2 全背面
+    var flipStage by remember { mutableStateOf(0) }
+
+    fun faceOf(todo: Todo): Boolean = faceOverrides.value[todo.id] ?: !todo.done
+
+    fun cycleFaces() {
+        when {
+            // 有人手动翻过 → 第一次长按先回到"默认"
+            flipStage == 0 && faceOverrides.value.isNotEmpty() -> {
+                faceOverrides.value = emptyMap()
+            }
+            flipStage == 0 -> {
+                faceOverrides.value = todos.associate { it.id to true }
+                flipStage = 1
+            }
+            flipStage == 1 -> {
+                faceOverrides.value = todos.associate { it.id to false }
+                flipStage = 2
+            }
+            else -> {
+                faceOverrides.value = emptyMap()
+                flipStage = 0
+            }
+        }
+    }
 
     // 圆环
     var ringTodoId by remember { mutableStateOf<String?>(null) }
@@ -105,6 +133,8 @@ fun TodoScreen(
     var sheetTodo by remember { mutableStateOf<Todo?>(null) }
     var creating by remember { mutableStateOf(false) }
     var purgeTarget by remember { mutableStateOf<Todo?>(null) }
+    // 勾掉 / 取消勾掉前的确认
+    var doneTarget by remember { mutableStateOf<Todo?>(null) }
     // 打开编辑卡片的那一刻,用来算这一版改了多少秒
     var editStartedAt by remember { mutableStateOf(LocalDateTime.now()) }
     // 长按背面看修改记录
@@ -114,20 +144,47 @@ fun TodoScreen(
         if (id == null) flowOf(emptyList()) else repository.observeVersions(id)
     }.collectAsState(initial = emptyList())
     var sheetTopPx by remember { mutableStateOf(0f) }
-    // 分组粒度。默认「时」= 不分段;选「无」之外的档位时,没日期的统一放最后一段
-    var group by remember { mutableStateOf(TimeGroup.HOUR) }
-    val listState = remember(group) { LazyListState() }
+    val listState = rememberLazyListState()
 
-    val sections: List<Pair<String?, List<Todo>>> = remember(todos, group) {
-        val withDue = todos.filter { it.due != null }
-        val noDue = todos.filter { it.due == null }
-        val head = when (group) {
-            TimeGroup.HOUR -> listOf(null to withDue)
-            else -> withDue
-                .groupBy { group.keyOf(it.due!!) }
-                .map { (_, list) -> group.headerOf(list.first().due!!) to list }
+    // 时间轴要跟得上"现在" —— 一条待办跨过到期时刻,就该从「未到期」挪到「已逾期」。
+    // **每秒算一次**,能看到它自己跳过去的那一下。
+    val now by produceState(initialValue = LocalDateTime.now()) {
+        while (true) {
+            delay(1_000)
+            value = LocalDateTime.now()
         }
-        if (noDue.isEmpty()) head else head + (("无日期") to noDue)
+    }
+
+    // 正在被"从箱子里取出来看"的那一条:圆环开在它身上、或者正在编辑它、看它的记录。
+    val pinnedId: String? = ringTodoId ?: sheetTodo?.id ?: historyTodoId
+    // 取出来的那一刻,时间对它冻住 —— 别的照常走
+    var pinnedAt by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(pinnedId) {
+        if (pinnedId != null) pinnedAt = LocalDateTime.now()
+    }
+
+    /**
+     * 三段,拼起来是一条连续的时间轴:
+     *
+     *   已逾期(过去,从旧到新) → 未到期(未来,从近到远) → 无日期
+     *
+     * **已完成的不单独拎出去** —— 它留在原位,靠正反面区分。
+     *
+     * **正在操作的那一条用取出时的时间判定**,所以它在手里不会跳段;
+     * 列表里其他条目继续按真实时间走。
+     */
+    val sections: List<Pair<String, List<Todo>>> = remember(todos, now, pinnedId, pinnedAt) {
+        fun reference(todo: Todo): LocalDateTime =
+            if (todo.id == pinnedId) pinnedAt else now
+
+        val overdue = todos.filter { it.due != null && it.due.isBefore(reference(it)) }
+        val upcoming = todos.filter { it.due != null && !it.due.isBefore(reference(it)) }
+        val noDue = todos.filter { it.due == null }
+        buildList {
+            if (overdue.isNotEmpty()) add("已逾期" to overdue)
+            if (upcoming.isNotEmpty()) add("未到期" to upcoming)
+            if (noDue.isNotEmpty()) add("无日期" to noDue)
+        }
     }
 
     // 在左 / 右扇区停住 500ms → 震动 → 标签升级(复制→导出、编辑→删除)。
@@ -150,15 +207,6 @@ fun TodoScreen(
         ringUpgraded = false
     }
 
-    fun flipAll() {
-        // 全部都在正面时 → 全部翻到背面;否则 → 全部翻回正面
-        backIds.value = if (backIds.value.isEmpty()) {
-            todos.map { it.id }.toSet()
-        } else {
-            emptySet()
-        }
-    }
-
     fun commitRing() {
         val id = ringTodoId
         val sector = ringSector
@@ -178,17 +226,7 @@ fun TodoScreen(
                 editStartedAt = LocalDateTime.now()
                 sheetTodo = target
             }
-            RingSector.DOWN -> {
-                // 待办上这一格是"勾掉 / 取消勾掉",不是"派生新待办"
-                scope.launch {
-                    repository.setDone(id, !target.done)
-                    Toast.makeText(
-                        context,
-                        if (target.done) "已取消完成" else "已完成",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            }
+            RingSector.DOWN -> doneTarget = target
             RingSector.UP -> Unit
         }
     }
@@ -229,11 +267,6 @@ fun TodoScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
-                TimeGroupSelector(
-                    selected = group,
-                    onSelect = { group = it },
-                    modifier = Modifier.align(Alignment.Center),
-                )
             }
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -267,33 +300,27 @@ fun TodoScreen(
                 ) {
                     sections.forEach { section ->
                         val header = section.first
-                        if (header != null) {
-                            item(key = "header-$header") {
-                                Text(
-                                    text = header,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 8.dp),
-                                )
-                            }
+                        item(key = "header-$header") {
+                            Text(
+                                text = header,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp),
+                            )
                         }
                         items(items = section.second, key = { it.id }) { todo ->
                         TodoBubble(
                             todo = todo,
-                            flipped = !backIds.value.contains(todo.id),
+                            flipped = faceOf(todo),
                             highlighted = ringTodoId == todo.id,
                             dimmed = ringTodoId != null && ringTodoId != todo.id,
                             onToggleFlip = {
                                 if (ringTodoId == null) {
-                                    backIds.value =
-                                        if (backIds.value.contains(todo.id)) {
-                                            backIds.value - todo.id
-                                        } else {
-                                            backIds.value + todo.id
-                                        }
+                                    faceOverrides.value =
+                                        faceOverrides.value + (todo.id to !faceOf(todo))
                                 } else {
                                     closeRing()
                                 }
@@ -345,7 +372,7 @@ fun TodoScreen(
             onClick = { if (ringTodoId == null) creating = true },
             onLongPress = {
                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
-                flipAll()
+                cycleFaces()
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -354,6 +381,7 @@ fun TodoScreen(
         )
 
         if (ringTodoId != null) {
+            val ringTodoDone = todos.firstOrNull { it.id == ringTodoId }?.done == true
             NoteRingMenu(
                 center = ringCenter,
                 selected = ringSector,
@@ -363,8 +391,9 @@ fun TodoScreen(
                     export = false,
                     edit = true,
                     delete = true,
-                    // 「已完成」整套逻辑还没定,先灰着
-                    todo = false,
+                    todo = true,
+                    // 这一格在待办上写「已完成 / 取消完成」,不是「待办」
+                    todoLabel = if (ringTodoDone) "取消完成" else "已完成",
                 ),
             )
         }
@@ -374,6 +403,34 @@ fun TodoScreen(
             NoteEditHistoryDialog(
                 edits = historyVersions,
                 onDismiss = { historyTodoId = null },
+            )
+        }
+
+        // 勾掉 / 取消勾掉前先确认:会记一版
+        doneTarget?.let { target ->
+            val markingDone = !target.done
+            AlertDialog(
+                onDismissRequest = { doneTarget = null },
+                title = { Text(if (markingDone) "标记为已完成？" else "取消完成？") },
+                text = { Text("会像编辑一样记录一版。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            doneTarget = null
+                            scope.launch {
+                                repository.setDone(target.id, markingDone)
+                                Toast.makeText(
+                                    context,
+                                    if (markingDone) "已完成" else "已取消完成",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    ) { Text("确定") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { doneTarget = null }) { Text("取消") }
+                },
             )
         }
 

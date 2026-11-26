@@ -196,7 +196,7 @@ private fun EditRow(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.size(10.dp))
-        VersionRule(label = edit.dueLabel, timeStyle = timeStyle)
+        VersionRule(label = edit.ruleLabel, timeStyle = timeStyle)
     }
 }
 

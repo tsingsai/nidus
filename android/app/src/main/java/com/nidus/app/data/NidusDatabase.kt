@@ -15,7 +15,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
  * 库名是 `nidus_enc.db` —— 和以前的明文库 `nidus.db` 分开。
  * 旧文件留在原处不读,里面是测试数据,需要时手动删。
  *
- * version = 7:note 加 active_seconds 列(每版用时累加,替代"首尾相减")。
+ * version = 8:todo_edit 加 done 列(勾掉 / 取消勾掉也记一版)。
  * **破坏性迁移**:版本变化时清空重建,不写迁移脚本。发布前必须换成正规模移。
  */
 @Database(
@@ -25,7 +25,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         TodoEntity::class,
         TodoEditEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class NidusDatabase : RoomDatabase() {

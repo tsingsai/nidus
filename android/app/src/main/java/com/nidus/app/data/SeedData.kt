@@ -156,7 +156,7 @@ object SeedData {
         TODO_SEEDS.forEachIndexed { i, seed ->
             val id = UUID.randomUUID().toString()
             val createdAt = now.minusDays((60L - i * 3).coerceAtLeast(0))
-            val due = seed.dueHours?.let { now.plusHours(it) }
+            val due = seed.dueMinutes?.let { now.plusMinutes(it) }
             val dueMillis = due?.toMillis(zone) ?: 0L
             val noteId = if (seed.linkNote && noteIds.isNotEmpty()) {
                 noteIds[i % noteIds.size]
@@ -179,6 +179,7 @@ object SeedData {
                     todoId = id,
                     text = seed.text,
                     due = dueMillis,
+                    done = seed.done,
                     startedAt = createdAt.toMillis(zone),
                     savedAt = createdAt.toMillis(zone),
                 ),
@@ -188,38 +189,46 @@ object SeedData {
 
     private data class TodoSeed(
         val text: String,
-        /** 距离现在多少小时;null = 不设日期。负数表示已逾期。 */
-        val dueHours: Long?,
+        /** 距离现在多少分钟;null = 不设日期。负数表示已逾期。用分钟是为了能造"就差一两分钟到期"。 */
+        val dueMinutes: Long?,
         val done: Boolean,
         /** 是否挂到某条记事上(背面显示 📎)。 */
         val linkNote: Boolean,
     )
 
+    /**
+     * 造出来的数据要覆盖时间轴上的每一段,以及"正在操作时别的条目跳段"这个场景。
+     *
+     * 所以特意留了 **2 分钟、45 分钟** 这两条 —— 停在页面上能看到它们自己从
+     * 「未到期」跳到「已逾期」。
+     */
     private val TODO_SEEDS = listOf(
+        // 马上到期(看它自己跳段)
+        TodoSeed("喝水", 2, false, false),
+        TodoSeed("回个电话", 45, false, true),
         // 几小时内
-        TodoSeed("再吃一次面", 2, false, true),
-        TodoSeed("约理发", 6, false, false),
+        TodoSeed("再吃一次面", 120, false, true),
+        TodoSeed("吃药", 180, false, false),
+        TodoSeed("约理发", 360, false, false),
         // 几天
-        TodoSeed("写周报", 24, false, true),
-        TodoSeed("还书", 24 * 3, false, true),
-        TodoSeed("交房租", 24 * 12, false, false),
-        // 一个月
-        TodoSeed("体检", 24 * 45, false, true),
+        TodoSeed("写周报", 1_440, false, true),
+        TodoSeed("还书", 1_440 * 3, false, true),
+        TodoSeed("交房租", 1_440 * 12, false, false),
+        // 一个多月
+        TodoSeed("体检", 1_440 * 45, false, true),
         // 一年
-        TodoSeed("学一句日语", 24 * 400, false, false),
+        TodoSeed("学一句日语", 1_440 * 400, false, false),
         // 已逾期
-        TodoSeed("看牙", -24 * 3, false, true),
-        TodoSeed("续借图书馆的书", -24 * 400, false, false),
+        TodoSeed("看牙", -1_440 * 3, false, true),
+        TodoSeed("续借图书馆的书", -1_440 * 400, false, false),
         // 不设日期
         TodoSeed("给妈妈打电话", null, false, false),
         TodoSeed("买猫粮", null, false, true),
         TodoSeed("整理书架", null, false, false),
-        // 已完成
-        TodoSeed("整理照片", null, true, true),
-        TodoSeed("换手机壳", 24 * 7, true, false),
+        // 已完成 —— 一条在时间轴中间,一条已逾期,一条没日期
+        TodoSeed("换手机壳", 1_440 * 7, true, false),
+        TodoSeed("交材料", -1_440 * 2, true, true),
         TodoSeed("洗车", null, true, false),
-        // 刚建的一条(背面显示"还剩几小时几分几秒")
-        TodoSeed("吃药", 3, false, true),
     )
 }
 

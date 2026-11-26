@@ -86,11 +86,12 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
             style = MaterialTheme.typography.labelSmall,
             color = muted,
         )
-        val remaining = dueText(todo.due, now)
-        if (remaining != null) {
+        // 已完成之后,"还剩多久"没有意义了 —— 这一格换成状态
+        val status = if (todo.done) "已完成" else dueText(todo.due, now)
+        if (status != null) {
             Spacer(Modifier.size(10.dp))
             Text(
-                text = remaining,
+                text = status,
                 style = MaterialTheme.typography.labelSmall,
                 color = muted,
             )

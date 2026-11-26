@@ -34,7 +34,7 @@ class TodoRepository(context: Context) {
      */
     fun observeVersions(todoId: String): Flow<List<NoteEdit>> =
         dao.observeEdits(todoId).map { list ->
-            list.map { edit ->
+            list.mapIndexed { index, edit ->
                 val moment = LocalDateTime.ofInstant(
                     Instant.ofEpochMilli(edit.savedAt),
                     ZoneId.systemDefault(),
@@ -44,6 +44,8 @@ class TodoRepository(context: Context) {
                 } else {
                     LocalDateTime.ofInstant(Instant.ofEpochMilli(edit.due), ZoneId.systemDefault())
                 }
+                // 只有一个时间、又不是第一条 —— 那是"勾掉/取消勾掉",线里写状态
+                val isStatusVersion = index > 0 && edit.startedAt == edit.savedAt
                 NoteEdit(
                     id = edit.id,
                     startedAt = LocalDateTime.ofInstant(
@@ -52,8 +54,11 @@ class TodoRepository(context: Context) {
                     ),
                     savedAt = moment,
                     content = edit.text,
-                    // 到期时间不再塞进正文,而是交给弹窗嵌进分割线里
-                    dueLabel = due?.format(VERSION_DUE),
+                    ruleLabel = if (isStatusVersion) {
+                        if (edit.done) "已完成" else "取消完成"
+                    } else {
+                        due?.format(VERSION_DUE)
+                    },
                 )
             }
         }
@@ -86,9 +91,30 @@ class TodoRepository(context: Context) {
         return id
     }
 
-    /** 勾一下。不产生新版本。 */
+    /**
+     * 勾掉 / 取消勾掉。
+     *
+     * **也记一版**:文字和日期都没变,变的是状态,所以这一版只有一个时间,
+     * 与"创建"那一条同形。
+     */
     suspend fun setDone(id: String, done: Boolean) {
-        dao.setDone(id, done, System.currentTimeMillis())
+        val current = dao.byId(id) ?: return
+        val now = System.currentTimeMillis()
+        dao.setDoneWithVersion(
+            id = id,
+            done = done,
+            savedAt = now,
+            edit = TodoEditEntity(
+                id = UUID.randomUUID().toString(),
+                todoId = id,
+                text = current.text,
+                due = current.due,
+                done = done,
+                // 一瞬间的动作,没有"开始改、保存"两段
+                startedAt = now,
+                savedAt = now,
+            ),
+        )
     }
 
     /**

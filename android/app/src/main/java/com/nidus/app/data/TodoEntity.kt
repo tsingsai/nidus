@@ -45,6 +45,8 @@ data class TodoEditEntity(
     @ColumnInfo(name = "todo_id") val todoId: String,
     val text: String,
     val due: Long,
+    /** 这一版的完成状态。勾掉 / 取消勾掉也记一版,所以它要跟着版本走。 */
+    val done: Boolean = false,
     @ColumnInfo(name = "started_at") val startedAt: Long,
     @ColumnInfo(name = "saved_at") val savedAt: Long,
 )
