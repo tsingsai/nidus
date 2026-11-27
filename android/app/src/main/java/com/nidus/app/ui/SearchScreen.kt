@@ -49,6 +49,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nidus.app.data.NoteRepository
+import com.nidus.app.data.TodoRepository
 import com.nidus.app.ui.model.SearchHit
 import com.nidus.app.ui.model.SearchScope
 import kotlinx.coroutines.delay
@@ -108,6 +109,9 @@ fun SearchScreen(
         if (id == null) flowOf(emptyList()) else repository.observeEdits(id)
     }.collectAsState(initial = emptyList())
 
+    // 待办搜索走另一个仓库 —— 三个范围的数据互不相干
+    val todoRepository = remember { TodoRepository(context) }
+
     // 输入停顿一下再查,免得每敲一个字都全量扫一遍
     LaunchedEffect(query, scope) {
         if (query.isBlank()) {
@@ -115,7 +119,13 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         delay(180)
-        onHitsChange(repository.search(query, scope))
+        onHitsChange(
+            if (scope == SearchScope.TODO) {
+                todoRepository.search(query)
+            } else {
+                repository.search(query, scope)
+            }
+        )
     }
 
     fun closeRing() {
@@ -131,8 +141,8 @@ fun SearchScreen(
         closeRing()
         if (id == null || sector == null) return
         if (sector == RingSector.LEFT && !upgraded) {
-            val target = hits.firstOrNull { it.note.id == id } ?: return
-            clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.note.content))
+            val target = hits.firstOrNull { it.id == id } ?: return
+            clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.text))
         }
     }
 
@@ -206,7 +216,7 @@ fun SearchScreen(
                                 )
                             }
                         }
-                        items(items = section.second, key = { it.note.id }) { hit ->
+                        items(items = section.second, key = { it.id }) { hit ->
                             Column(Modifier.fillMaxWidth()) {
                                 Text(
                                     text = group.lineOf(hit.groupTime, ""),
@@ -227,53 +237,96 @@ fun SearchScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Spacer(Modifier.size(6.dp))
-                                NoteBubble(
-                                    note = hit.note,
-                                    flipped = flippedIds.value.contains(hit.note.id),
-                                    highlighted = false,
-                                    dimmed = ringNoteId != null && ringNoteId != hit.note.id,
-                                    onToggle = {
-                                        if (ringNoteId == null) {
-                                            flippedIds.value =
-                                                if (flippedIds.value.contains(hit.note.id)) {
-                                                    flippedIds.value - hit.note.id
-                                                } else {
-                                                    flippedIds.value + hit.note.id
-                                                }
-                                        } else {
-                                            closeRing()
-                                        }
-                                    },
-                                    onRingStart = { position ->
-                                        ringNoteId = hit.note.id
-                                        ringCenter = position
-                                        ringSector = null
-                                        ringUpgraded = false
-                                    },
-                                    onRingMove = { position ->
-                                        if (ringNoteId == hit.note.id) {
-                                            val next = sectorAt(position, ringCenter, innerPx, outerPx)
-                                            if (next != ringSector) {
-                                                ringSector = next
-                                                if (next != RingSector.LEFT) ringUpgraded = false
-                                            }
-                                        }
-                                    },
-                                    onRingEnd = { commitRing() },
-                                    onRingCancel = { closeRing() },
-                                    onLongPressBack = {
-                                        if (ringNoteId == null) historyNoteId = hit.note.id
-                                    },
-                                    expanded = expandedIds.value.contains(hit.note.id),
-                                    onToggleExpand = {
-                                        expandedIds.value =
-                                            if (expandedIds.value.contains(hit.note.id)) {
-                                                expandedIds.value - hit.note.id
+
+                                val todo = hit.todo
+                                if (todo != null) {
+                                    // 待办命中的结果也用待办气泡,圆环和记事搜索一样只留「复制」
+                                    TodoBubble(
+                                        todo = todo,
+                                        flipped = flippedIds.value.contains(todo.id),
+                                        highlighted = ringNoteId == todo.id,
+                                        dimmed = ringNoteId != null && ringNoteId != todo.id,
+                                        onToggleFlip = {
+                                            if (ringNoteId == null) {
+                                                flippedIds.value =
+                                                    if (flippedIds.value.contains(todo.id)) {
+                                                        flippedIds.value - todo.id
+                                                    } else {
+                                                        flippedIds.value + todo.id
+                                                    }
                                             } else {
-                                                expandedIds.value + hit.note.id
+                                                closeRing()
                                             }
-                                    },
-                                )
+                                        },
+                                        onLongPressBack = { },
+                                        onRingStart = { position ->
+                                            ringNoteId = todo.id
+                                            ringCenter = position
+                                            ringSector = null
+                                            ringUpgraded = false
+                                        },
+                                        onRingMove = { position ->
+                                            if (ringNoteId == todo.id) {
+                                                val next = sectorAt(position, ringCenter, innerPx, outerPx)
+                                                if (next != ringSector) {
+                                                    ringSector = next
+                                                    if (next != RingSector.LEFT) ringUpgraded = false
+                                                }
+                                            }
+                                        },
+                                        onRingEnd = { commitRing() },
+                                        onRingCancel = { closeRing() },
+                                    )
+                                } else {
+                                    val note = hit.note ?: return@items
+                                    NoteBubble(
+                                        note = note,
+                                        flipped = flippedIds.value.contains(note.id),
+                                        highlighted = false,
+                                        dimmed = ringNoteId != null && ringNoteId != note.id,
+                                        onToggle = {
+                                            if (ringNoteId == null) {
+                                                flippedIds.value =
+                                                    if (flippedIds.value.contains(note.id)) {
+                                                        flippedIds.value - note.id
+                                                    } else {
+                                                        flippedIds.value + note.id
+                                                    }
+                                            } else {
+                                                closeRing()
+                                            }
+                                        },
+                                        onRingStart = { position ->
+                                            ringNoteId = note.id
+                                            ringCenter = position
+                                            ringSector = null
+                                            ringUpgraded = false
+                                        },
+                                        onRingMove = { position ->
+                                            if (ringNoteId == note.id) {
+                                                val next = sectorAt(position, ringCenter, innerPx, outerPx)
+                                                if (next != ringSector) {
+                                                    ringSector = next
+                                                    if (next != RingSector.LEFT) ringUpgraded = false
+                                                }
+                                            }
+                                        },
+                                        onRingEnd = { commitRing() },
+                                        onRingCancel = { closeRing() },
+                                        onLongPressBack = {
+                                            if (ringNoteId == null) historyNoteId = note.id
+                                        },
+                                        expanded = expandedIds.value.contains(note.id),
+                                        onToggleExpand = {
+                                            expandedIds.value =
+                                                if (expandedIds.value.contains(note.id)) {
+                                                    expandedIds.value - note.id
+                                                } else {
+                                                    expandedIds.value + note.id
+                                                }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

@@ -2,6 +2,7 @@ package com.nidus.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,7 +70,7 @@ fun TodoBubble(
         onLongPressEnd = onRingEnd,
         onLongPressCancel = onRingCancel,
         back = { TodoBack(todo, now) },
-        front = { TodoFront(todo) },
+        front = { TodoFront(todo, now) },
     )
 }
 
@@ -86,12 +87,11 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
             style = MaterialTheme.typography.labelSmall,
             color = muted,
         )
-        // 已完成之后,"还剩多久"没有意义了 —— 这一格换成状态
-        val status = if (todo.done) "已完成" else dueText(todo.due, now)
-        if (status != null) {
+        // 具体到期时刻留在背面;这里只放"还剩多久"这一类相对时间
+        if (todo.done) {
             Spacer(Modifier.size(10.dp))
             Text(
-                text = status,
+                text = "已完成",
                 style = MaterialTheme.typography.labelSmall,
                 color = muted,
             )
@@ -117,17 +117,23 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
 private fun dueLabel(due: LocalDateTime): String = due.format(DUE_DATE_TIME)
 
 @Composable
-private fun TodoFront(todo: Todo) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 暂时不显示完成状态:已完成的整套逻辑还没定
+private fun TodoFront(todo: Todo, now: LocalDateTime) {
+    Column(Modifier.fillMaxWidth()) {
+        // 和记事正面同构:一小行元信息 + 正文。
+        // 这里只放"还剩多久",具体的年月日时分秒在背面 —— 两个都放会没有重点。
+        val remaining = if (todo.done) null else dueText(todo.due, now)
+        if (remaining != null) {
+            Text(
+                text = remaining,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.size(6.dp))
+        }
         Text(
             text = todo.text,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
         )
     }
 }

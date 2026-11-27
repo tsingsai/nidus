@@ -80,6 +80,7 @@ class NoteRepository(context: Context) {
         val notes = when (scope) {
             SearchScope.ACTIVE -> dao.allNotes()
             SearchScope.TRASH -> dao.allTrashNotes()
+            SearchScope.TODO -> emptyList()
         }
         val editsByNote = dao.allEdits().groupBy { it.noteId }
 
@@ -88,6 +89,7 @@ class NoteRepository(context: Context) {
             val noteTime = when (scope) {
                 SearchScope.ACTIVE -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.createdAt), zone)
                 SearchScope.TRASH -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.deletedAt), zone)
+                SearchScope.TODO -> LocalDateTime.now()
             }
             val note = entity.toNote()
 
@@ -95,12 +97,14 @@ class NoteRepository(context: Context) {
             if (inCurrent >= 0) {
                 val (excerpt, start) = excerptOf(entity.content, inCurrent, keyword.length)
                 hits += SearchHit(
-                    note = note,
+                    id = note.id,
+                    text = note.content,
                     excerpt = excerpt,
                     excerptMatchStart = start,
                     excerptMatchLength = keyword.length,
                     versionLabel = null,
                     groupTime = noteTime,
+                    note = note,
                 )
                 return@forEach
             }
@@ -114,12 +118,14 @@ class NoteRepository(context: Context) {
             val inVersion = version.content.indexOf(keyword, ignoreCase = true)
             val (excerpt, start) = excerptOf(version.content, inVersion, keyword.length)
             hits += SearchHit(
-                note = note,
+                id = note.id,
+                text = version.content,
                 excerpt = excerpt,
                 excerptMatchStart = start,
                 excerptMatchLength = keyword.length,
                 versionLabel = "第 ${hitIndex + 1} 版",
                 groupTime = noteTime,
+                note = note,
             )
         }
 

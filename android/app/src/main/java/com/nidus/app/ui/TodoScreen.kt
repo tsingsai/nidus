@@ -54,6 +54,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
+/** 三段标题。定成常量,免得这里找"未到期"、那里写成别的字。 */
+private const val SECTION_OVERDUE = "已逾期"
+private const val SECTION_UPCOMING = "未到期"
+private const val SECTION_NO_DUE = "无日期"
+
 /**
  * 待办页。从日视图**向左滑**进来,向右滑退出。
  *
@@ -63,6 +68,7 @@ import java.time.LocalDateTime
 fun TodoScreen(
     onExit: () -> Unit,
     onOpenNote: (String) -> Unit,
+    onOpenSearch: () -> Unit,
 ) {
     val context = LocalContext.current
     val repository = remember { TodoRepository(context) }
@@ -181,10 +187,28 @@ fun TodoScreen(
         val upcoming = todos.filter { it.due != null && !it.due.isBefore(reference(it)) }
         val noDue = todos.filter { it.due == null }
         buildList {
-            if (overdue.isNotEmpty()) add("已逾期" to overdue)
-            if (upcoming.isNotEmpty()) add("未到期" to upcoming)
-            if (noDue.isNotEmpty()) add("无日期" to noDue)
+            if (overdue.isNotEmpty()) add(SECTION_OVERDUE to overdue)
+            if (upcoming.isNotEmpty()) add(SECTION_UPCOMING to upcoming)
+            if (noDue.isNotEmpty()) add(SECTION_NO_DUE to noDue)
         }
+    }
+
+    // 打开时**直接从「未到期」开始** —— 已逾期的往上藏着,往下拉才露出来。
+    // 只在第一次有数据时滚一次,之后不再抢用户的位置。
+    var didInitialScroll by remember { mutableStateOf(false) }
+    LaunchedEffect(sections) {
+        if (didInitialScroll || sections.isEmpty()) return@LaunchedEffect
+        var index = 0
+        var found = false
+        for ((header, items) in sections) {
+            if (header == SECTION_UPCOMING) {
+                found = true
+                break
+            }
+            index += 1 + items.size // 一段标题 + 这一段的条目
+        }
+        listState.scrollToItem(if (found) index else 0)
+        didInitialScroll = true
     }
 
     // 在左 / 右扇区停住 500ms → 震动 → 标签升级(复制→导出、编辑→删除)。
@@ -359,6 +383,11 @@ fun TodoScreen(
             fontSize = 14.sp,
             dimmed = ringTodoId != null,
             onClick = { if (ringTodoId == null) close() },
+            searchable = true,
+            onOpenSearch = { if (ringTodoId == null) onOpenSearch() },
+            vibrate = {
+                vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))
+            },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()

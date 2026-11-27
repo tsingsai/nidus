@@ -313,6 +313,11 @@ class MainActivity : FragmentActivity() {
                         ViewMode.TODO -> TodoScreen(
                             onExit = { mode = ViewMode.DAY },
                             onOpenNote = { },
+                            onOpenSearch = {
+                                modeBeforeSearch = mode
+                                searchScope = SearchScope.TODO
+                                mode = ViewMode.SEARCH
+                            },
                         )
                     }
                     }

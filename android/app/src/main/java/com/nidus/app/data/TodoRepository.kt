@@ -2,8 +2,10 @@ package com.nidus.app.data
 
 import android.content.Context
 import com.nidus.app.ui.model.NoteEdit
+import com.nidus.app.ui.model.SearchHit
 import com.nidus.app.ui.model.Todo
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDateTime
@@ -140,6 +142,63 @@ class TodoRepository(context: Context) {
                 savedAt = now,
             ),
         )
+    }
+
+    /**
+     * 搜待办。和记事那边的规则一致:当前内容没命中、但某一版历史里有,也算命中。
+     *
+     * 分段和排序用**到期时间**;没设日期的用创建时间,统一落在最后。
+     */
+    suspend fun search(query: String): List<SearchHit> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+
+        val todos = dao.observeAll().first()
+        val hits = ArrayList<SearchHit>()
+
+        todos.forEach { entity ->
+            val todo = entity.toTodo()
+            // 先看当前内容;没命中再翻历史版本
+            val versions = if (entity.text.contains(keyword, ignoreCase = true)) {
+                emptyList()
+            } else {
+                dao.observeEdits(entity.id).first()
+            }
+            val hitIndex = versions.indexOfLast { it.text.contains(keyword, ignoreCase = true) }
+
+            val source = when {
+                entity.text.contains(keyword, ignoreCase = true) -> entity.text
+                hitIndex >= 0 -> versions[hitIndex].text
+                else -> return@forEach
+            }
+            val at = source.indexOf(keyword, ignoreCase = true)
+            if (at < 0) return@forEach
+
+            val (excerpt, start) = excerptOf(source, at, keyword.length)
+            hits += SearchHit(
+                id = todo.id,
+                text = todo.text,
+                excerpt = excerpt,
+                excerptMatchStart = start,
+                excerptMatchLength = keyword.length,
+                versionLabel = if (hitIndex >= 0) "第 ${hitIndex + 1} 版" else null,
+                // 待办按到期时间排序;没设日期的用创建时间,自然落在最后
+                groupTime = todo.due ?: todo.createdAt,
+                todo = todo,
+            )
+        }
+
+        return hits.sortedByDescending { it.groupTime }
+    }
+
+    /** 命中位置前后各取若干个字,首尾被截断的地方加省略号。 */
+    private fun excerptOf(text: String, index: Int, length: Int): Pair<String, Int> {
+        val start = (index - 12).coerceAtLeast(0)
+        val end = (index + length + 12).coerceAtMost(text.length)
+        val prefix = if (start > 0) "…" else ""
+        val suffix = if (end < text.length) "…" else ""
+        return (prefix + text.substring(start, end) + suffix) to
+            (prefix.length + (index - start))
     }
 
     /** 彻底删除。 */
