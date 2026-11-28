@@ -44,7 +44,69 @@ object SeedData {
         if (todoDao.count() == 0) {
             seedTodos(dao, todoDao, now)
         }
+        val memorialDao = db.memorialDao()
+        if (memorialDao.count() == 0) {
+            seedMemorials(memorialDao, now)
+        }
     }
+
+    /** 造几个碑:覆盖"有周年""刚设的第 0 年""一天一个被覆盖"这几种情况。 */
+    private suspend fun seedMemorials(dao: MemorialDao, now: LocalDateTime) {
+        val zone = ZoneId.systemDefault()
+        val thisYear = now.year
+
+        MEMORIAL_SEEDS.forEach { seed ->
+            val id = UUID.randomUUID().toString()
+            val createdAt = now.minusDays(seed.ageDays).toMillis(zone)
+            val content = seed.content
+
+            dao.create(
+                memorial = MemorialEntity(
+                    id = id,
+                    month = seed.month,
+                    day = seed.day,
+                    // 先造今年这一条;同一天的旧年份的之后另说
+                    year = thisYear + seed.yearOffset,
+                    startYear = thisYear - seed.yearsAgo,
+                    content = content,
+                    createdAt = createdAt,
+                    savedAt = createdAt,
+                ),
+                firstEdit = EditEntity(
+                    id = UUID.randomUUID().toString(),
+                    ownerType = EditEntity.MEMORIAL,
+                    ownerId = id,
+                    content = content,
+                    startedAt = createdAt,
+                    savedAt = createdAt,
+                ),
+            )
+        }
+    }
+
+    private data class MemorialSeed(
+        val month: Int,
+        val day: Int,
+        /** 从几年前的这一年算起(0 = 今年设的,第 0 年)。 */
+        val yearsAgo: Int,
+        val ageDays: Long,
+        val content: String,
+        /** 属于哪一年的那一次,相对今年。0 = 今年,-1 = 去年。 */
+        val yearOffset: Int = 0,
+    )
+
+    private val MEMORIAL_SEEDS = listOf(
+        MemorialSeed(1, 1, 3, 800, "元旦。每年这一天把去年的本子收起来，换新的。"),
+        MemorialSeed(2, 14, 6, 1200, "第一次一起吃饭。那天下雪，店里暖气很足。"),
+        MemorialSeed(5, 20, 30, 2000, "妈妈的生日。她总是说不用过，但每次都记得我打过电话没有。"),
+        MemorialSeed(8, 2, 0, 10, "搬进这间屋子。窗朝西，傍晚有太阳。"),
+        MemorialSeed(10, 1, 1, 300, "国庆。街上挂旗子，人多。"),
+        MemorialSeed(12, 25, 4, 900, "圣诞。去年在楼下那家店买了个小蛋糕。"),
+        MemorialSeed(12, 31, 12, 3000, "年末。把这一年的记事从头翻一遍。"),
+        // 同一天、不同年份的两条:用来验"这一天有几条"和累积
+        MemorialSeed(12, 10, 2, 700, "去年的今天,第一次去那家面馆。", yearOffset = 0),
+        MemorialSeed(12, 10, 3, 380, "前年的今天,还在旧房子那边。", yearOffset = -1),
+    )
 
     private suspend fun seedNotes(dao: NoteDao, now: LocalDateTime) {
         val random = Random(20261111) // 固定种子,每次造出来的一样,方便对照

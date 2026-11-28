@@ -1,0 +1,147 @@
+package com.nidus.app.data
+
+import android.content.Context
+import com.nidus.app.ui.model.Memorial
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.util.UUID
+/**
+ * 碑的数据入口。
+ *
+ * 碑是"每年的某月某日",所以没有按天查询,只有全量(按 月、日 排好序)。
+ */
+class MemorialRepository(context: Context) {
+
+    private val dao: MemorialDao = NidusDatabase.get(context).memorialDao()
+
+    fun observeAll(): Flow<List<Memorial>> =
+        dao.observeAll().map { list ->
+            list.map { entity ->
+                entity.toMemorial(versions = dao.editCount(entity.id).coerceAtLeast(1))
+            }
+        }
+
+    suspend fun byMonthDay(month: Int, day: Int): List<Memorial> =
+        dao.byMonthDay(month, day).map { entity ->
+            entity.toMemorial(versions = dao.editCount(entity.id).coerceAtLeast(1))
+        }
+
+    /**
+     * 同一天、同一年是不是已经有一条。
+     *
+     * 新建之前用它拦一下 —— 直接覆盖会有歧义,让用户去编辑那一条。
+     */
+    suspend fun existingOn(month: Int, day: Int, year: Int): Memorial? =
+        dao.byMonthDayYear(month, day, year)?.let { entity ->
+            entity.toMemorial(versions = dao.editCount(entity.id).coerceAtLeast(1))
+        }
+
+    /**
+     * 新建一个纪念。
+     *
+     * [year] 是"属于哪一年的那一次":今年这一天还没到就是今年,已经过了就是明年。
+     * 同一天可以有多条(不同年份建的),各自独立。
+     */
+    suspend fun create(
+        month: Int,
+        day: Int,
+        startYear: Int,
+        content: String,
+    ): String {
+        val id = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val year = nextOccurrenceYear(month, day)
+
+        dao.create(
+            memorial = MemorialEntity(
+                id = id,
+                month = month,
+                day = day,
+                year = year,
+                startYear = startYear,
+                content = content,
+                createdAt = now,
+                savedAt = now,
+            ),
+            firstEdit = EditEntity(
+                id = UUID.randomUUID().toString(),
+                ownerType = EditEntity.MEMORIAL,
+                ownerId = id,
+                content = content,
+                startedAt = now,
+                savedAt = now,
+            ),
+        )
+        return id
+    }
+
+    /** 改已有的那条。**超过一年就不让改了** —— 要写新的就新建。 */
+    suspend fun update(
+        id: String,
+        month: Int,
+        day: Int,
+        startYear: Int,
+        content: String,
+    ) {
+        val existing = dao.byId(id) ?: return
+        // 可编辑窗口 = 创建时间 + 1 年
+        val created = LocalDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(existing.createdAt),
+            java.time.ZoneId.systemDefault(),
+        )
+        if (!LocalDateTime.now().isBefore(created.plusYears(1))) return
+
+        val now = System.currentTimeMillis()
+        dao.edit(
+            memorial = existing.copy(
+                month = month,
+                day = day,
+                startYear = startYear,
+                content = content,
+                savedAt = now,
+            ),
+            version = EditEntity(
+                id = UUID.randomUUID().toString(),
+                ownerType = EditEntity.MEMORIAL,
+                ownerId = id,
+                content = content,
+                startedAt = now,
+                savedAt = now,
+            ),
+        )
+    }
+
+    suspend fun purge(id: String) {
+        dao.purge(id)
+    }
+
+    fun observeVersions(memorialId: String): Flow<List<EditEntity>> =
+        dao.observeEdits(memorialId)
+}
+
+private fun MemorialEntity.toMemorial(versions: Int = 1): Memorial = Memorial(
+    id = id,
+    month = month,
+    day = day,
+    year = year,
+    startYear = startYear,
+    content = content,
+    versions = versions,
+    createdAt = LocalDateTime.ofInstant(
+        java.time.Instant.ofEpochMilli(createdAt),
+        java.time.ZoneId.systemDefault(),
+    ),
+)
+
+/** 创建时"下一次"这个日子的年份:今年还没到就是今年,已经过了就是明年。 */
+private fun nextOccurrenceYear(month: Int, day: Int, today: LocalDate = LocalDate.now()): Int {
+    val thisYear = runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+    return if (thisYear != null && !thisYear.isBefore(today)) today.year else today.year + 1
+}
+
+/** 某个纪念的日子在指定年份里的实际日历日;2 月 29 日遇到平年返回 null。 */
+fun Memorial.dateIn(year: Int): LocalDate? = runCatching {
+    LocalDate.of(year, month, day)
+}.getOrNull()

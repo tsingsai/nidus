@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nidus.app.data.MemorialRepository
 import com.nidus.app.data.NoteRepository
 import com.nidus.app.data.TodoRepository
 import com.nidus.app.ui.model.Note
@@ -98,6 +99,7 @@ fun DayScreen(
     onOpenTrash: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenTodo: () -> Unit,
+    onOpenMemorial: () -> Unit,
     onRequestExport: (String) -> Unit,
     /** 用户选好、但还没输口令的备份文件;非空时弹口令框。 */
     pendingRestoreFile: Uri?,
@@ -208,6 +210,22 @@ fun DayScreen(
         )
     }
 
+    /** 进纪念碑谷。碑是私事的时间表,和待办一样要验证。 */
+    fun openMemorial() {
+        val activity = context.findFragmentActivity()
+        if (activity == null || !canUseBiometric(context)) {
+            onOpenMemorial()
+            return
+        }
+        promptBiometric(
+            activity = activity,
+            title = "纪念碑谷",
+            subtitle = "验证指纹后查看",
+            onSuccess = { onOpenMemorial() },
+            onFail = { },
+        )
+    }
+
     /** 进待办页。待办本身就是"我什么时候要做什么",要验证。 */
     fun openTodo() {
         val activity = context.findFragmentActivity()
@@ -242,6 +260,10 @@ fun DayScreen(
     // ---- 从记事派生的待办 ----
     var todoSource by remember { mutableStateOf<Note?>(null) }
     val todoRepository = remember { TodoRepository(context) }
+
+    // ---- 从记事立的碑 ----
+    var memorialSource by remember { mutableStateOf<Note?>(null) }
+    val memorialRepository = remember { MemorialRepository(context) }
     // 分隔线在屏幕上的位置,待办卡片的上沿跟着它走
     var sheetTopPx by remember { mutableStateOf(0f) }
 
@@ -385,9 +407,9 @@ fun DayScreen(
             } else {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
             }
-            // 上「倒计时」暂时空着(留给「纪念」);下「待办」从这条记事派生一件待办
+            // 上扇区:把这条记事的那一天立成碑;下扇区:派生一件待办
+            RingSector.UP -> memorialSource = target
             RingSector.DOWN -> todoSource = target
-            RingSector.UP -> Unit
         }
     }
 
@@ -468,6 +490,7 @@ fun DayScreen(
                         date = date,
                         onExportAll = { requestExport() },
                         onRestore = { requestRestore() },
+                        onOpenMemorial = { openMemorial() },
                         // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
                         onLongPress = {
                             // 圆环开着时不响应日期长按,避免两个操作同时生效
@@ -624,7 +647,33 @@ fun DayScreen(
                     edit = isToday && editingNoteId == null && !editing,
                     // 从这条记事派生一件待办
                     todo = true,
+                    // 把这条记事的那一天立成纪念
+                    up = true,
+                    upLabel = "纪念",
                 ),
+            )
+        }
+
+        // 把这条记事的那一天立成碑:日期用它所属的那天,内容先粘过来
+        memorialSource?.let { source ->
+            MemorialSheet(
+                title = "纪念",
+                initial = null,
+                defaultMonth = source.createdAt.monthValue,
+                defaultDay = source.createdAt.dayOfMonth,
+                defaultContent = source.content,
+                thisYear = LocalDate.now().year,
+                topInsetPx = sheetTopPx,
+                onDismiss = { memorialSource = null },
+                onConfirm = { month, day, year, content ->
+                    memorialSource = null
+                    if (content.isNotBlank()) {
+                        scope.launch {
+                            memorialRepository.create(month, day, year, content)
+                            Toast.makeText(context, "已立碑", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
             )
         }
 
@@ -692,6 +741,7 @@ private fun DayHeader(
     onLongPress: () -> Unit,
     onExportAll: () -> Unit,
     onRestore: () -> Unit,
+    onOpenMemorial: () -> Unit,
 ) {
     // 手势块只建一次;用 rememberUpdatedState 保证回调里读到的是最新那份
     val currentOnLongPress by rememberUpdatedState(onLongPress)
@@ -725,6 +775,17 @@ private fun DayHeader(
                 },
             )
             Spacer(Modifier.weight(1f))
+            // 「碑」入口:暂时用方框里一个字,美术推敲完再换
+            Text(
+                text = "碑",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenMemorial)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.size(4.dp))
             Box {
                 Text(
                     text = "···",

@@ -74,6 +74,15 @@ fun TodoBubble(
         onLongPressMove = onRingMove,
         onLongPressEnd = onRingEnd,
         onLongPressCancel = onRingCancel,
+        // 和记事一样只认中间那段:圆环弹出来时左右要能露出来,不被手指挡住。
+        // 待办正面两侧没有信息,所以用中间 25%~75% 这个几何区间就够。
+        longPressFilter = { offset, size ->
+            if (flipped) {
+                offset.x >= size.width * 0.25f && offset.x <= size.width * 0.75f
+            } else {
+                true
+            }
+        },
         back = { TodoBack(todo, now) },
         front = { TodoFront(todo, now) },
     )

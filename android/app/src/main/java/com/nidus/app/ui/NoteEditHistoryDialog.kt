@@ -196,52 +196,11 @@ private fun EditRow(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.size(10.dp))
-        VersionRule(label = edit.ruleLabel, timeStyle = timeStyle)
+        LabeledRule(label = edit.ruleLabel, textStyle = timeStyle)
     }
 }
 
 /**
  * 版本之间那条分割线。
- *
- * **两条线**组成,靠得很近:
- *
- *   记事      两条普通横线
- *   待办      上面那条把到期时间嵌进线里:
- *             -------- 2027年08月02日 16:11:11 --------
- *             下面还是普通横线
- *
- * 日期用和别处时间一样的等宽字形,所以数字列是对齐的。
+ * 标签嵌进上面那条线里(见 [LabeledRule])。
  */
-@Composable
-private fun VersionRule(label: String?, timeStyle: TextStyle) {
-    Column(Modifier.fillMaxWidth()) {
-        if (label == null) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HorizontalDivider(
-                    modifier = Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                Text(
-                    text = label,
-                    style = timeStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-                HorizontalDivider(
-                    modifier = Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-        }
-        // 两条线之间的缝隙:很小,只是为了看出是两条
-        Spacer(Modifier.size(3.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}

@@ -65,6 +65,10 @@ data class RingEnabled(
     val todo: Boolean = false,
     /** 下扇区那个格子上写的字。随对象变:待办 / 已完成 / 取消完成。 */
     val todoLabel: String = "待办",
+    /** 上扇区:从这条记事立一个碑(把那天设为纪念日)。 */
+    val up: Boolean = false,
+    /** 上扇区那个格子上写的字。 */
+    val upLabel: String = "倒计时",
 )
 
 /**
@@ -121,7 +125,7 @@ fun NoteRingMenu(
         // 文字标签,放在每个扇区的中线上
         val midRadius = (innerPx + outerPx) / 2f
         val labels = listOf(
-            Triple(RingSector.UP, "倒计时", Offset(0f, -midRadius)),
+            Triple(RingSector.UP, enabled.upLabel, Offset(0f, -midRadius)),
             Triple(RingSector.RIGHT, if (upgraded) "删除" else "编辑", Offset(midRadius, 0f)),
             Triple(RingSector.DOWN, enabled.todoLabel, Offset(0f, midRadius)),
             Triple(RingSector.LEFT, if (upgraded) "导出" else "复制", Offset(-midRadius, 0f)),
@@ -131,7 +135,7 @@ fun NoteRingMenu(
                 RingSector.RIGHT -> if (upgraded) enabled.delete else enabled.edit
                 RingSector.LEFT -> if (upgraded) enabled.export else enabled.copy
                 RingSector.DOWN -> enabled.todo
-                RingSector.UP -> false
+                RingSector.UP -> enabled.up
             }
             val style = if (available) {
                 labelStyle
