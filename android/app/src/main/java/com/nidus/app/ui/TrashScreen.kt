@@ -227,7 +227,6 @@ fun TrashScreen(
                                 )
                                 NoteBubble(
                                     note = item.toNote(),
-                                    showClip = true,
                                     flipped = flippedIds.value.contains(item.id),
                                     highlighted = false,
                                     dimmed = ringNoteId != null && ringNoteId != item.id,

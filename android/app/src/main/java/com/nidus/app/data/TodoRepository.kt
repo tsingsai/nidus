@@ -26,7 +26,11 @@ class TodoRepository(context: Context) {
     private val dao: TodoDao = NidusDatabase.get(context).todoDao()
 
     fun observeAll(): Flow<List<Todo>> =
-        dao.observeAll().map { list -> list.map { it.toTodo() } }
+        dao.observeAll().map { list ->
+            list.map { entity ->
+                entity.toTodo(versions = dao.editCount(entity.id).coerceAtLeast(1))
+            }
+        }
 
     /**
      * 一条待办的修改记录。
@@ -55,7 +59,7 @@ class TodoRepository(context: Context) {
                         ZoneId.systemDefault(),
                     ),
                     savedAt = moment,
-                    content = edit.text,
+                    content = edit.content,
                     ruleLabel = if (isStatusVersion) {
                         if (edit.done) "已完成" else "取消完成"
                     } else {
@@ -80,10 +84,11 @@ class TodoRepository(context: Context) {
                 createdAt = now,
                 savedAt = now,
             ),
-            firstEdit = TodoEditEntity(
+            firstEdit = EditEntity(
                 id = UUID.randomUUID().toString(),
-                todoId = id,
-                text = text,
+                ownerType = EditEntity.TODO,
+                ownerId = id,
+                content = text,
                 due = dueMillis,
                 // 创建没有"开始编辑"这一刻,两个时间相同
                 startedAt = now,
@@ -106,10 +111,11 @@ class TodoRepository(context: Context) {
             id = id,
             done = done,
             savedAt = now,
-            edit = TodoEditEntity(
+            edit = EditEntity(
                 id = UUID.randomUUID().toString(),
-                todoId = id,
-                text = current.text,
+                ownerType = EditEntity.TODO,
+                ownerId = id,
+                content = current.text,
                 due = current.due,
                 done = done,
                 // 一瞬间的动作,没有"开始改、保存"两段
@@ -133,10 +139,11 @@ class TodoRepository(context: Context) {
             due = dueMillis,
             startedAt = startedAt.toMillis(),
             savedAt = now,
-            edit = TodoEditEntity(
+            edit = EditEntity(
                 id = UUID.randomUUID().toString(),
-                todoId = id,
-                text = text,
+                ownerType = EditEntity.TODO,
+                ownerId = id,
+                content = text,
                 due = dueMillis,
                 startedAt = startedAt.toMillis(),
                 savedAt = now,
@@ -157,18 +164,18 @@ class TodoRepository(context: Context) {
         val hits = ArrayList<SearchHit>()
 
         todos.forEach { entity ->
-            val todo = entity.toTodo()
+            val todo = entity.toTodo(versions = dao.editCount(entity.id).coerceAtLeast(1))
             // 先看当前内容;没命中再翻历史版本
             val versions = if (entity.text.contains(keyword, ignoreCase = true)) {
                 emptyList()
             } else {
                 dao.observeEdits(entity.id).first()
             }
-            val hitIndex = versions.indexOfLast { it.text.contains(keyword, ignoreCase = true) }
+            val hitIndex = versions.indexOfLast { it.content.contains(keyword, ignoreCase = true) }
 
             val source = when {
                 entity.text.contains(keyword, ignoreCase = true) -> entity.text
-                hitIndex >= 0 -> versions[hitIndex].text
+                hitIndex >= 0 -> versions[hitIndex].content
                 else -> return@forEach
             }
             val at = source.indexOf(keyword, ignoreCase = true)
@@ -215,7 +222,7 @@ class TodoRepository(context: Context) {
 private fun LocalDateTime.toMillis(): Long =
     atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
-private fun TodoEntity.toTodo(): Todo {
+private fun TodoEntity.toTodo(versions: Int = 1): Todo {
     val zone = ZoneId.systemDefault()
     return Todo(
         id = id,
@@ -228,5 +235,6 @@ private fun TodoEntity.toTodo(): Todo {
         },
         done = done,
         createdAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAt), zone),
+        versions = versions,
     )
 }

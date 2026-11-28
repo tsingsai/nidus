@@ -16,4 +16,6 @@ data class Todo(
     val due: LocalDateTime?,
     val done: Boolean,
     val createdAt: LocalDateTime,
+    /** 一共几版(含创建那一版)。背面显示 ×N,只有一版时不显示。 */
+    val versions: Int = 1,
 )

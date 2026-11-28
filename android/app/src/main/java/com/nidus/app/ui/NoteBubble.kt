@@ -232,15 +232,27 @@ fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
             color = muted,
         )
         Spacer(Modifier.size(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(3) {
-                Box(
-                    Modifier
-                        .size(width = BLOCK_WIDTH, height = BLOCK_HEIGHT)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(muted.copy(alpha = 0.28f))
-                )
-            }
+        MaskBlocks()
+    }
+}
+
+/**
+ * 气泡背面右端那三个灰方块。
+ *
+ * 记事、回收站、待办都用它 —— 抽出来是为了三处**同一段代码**,
+ * 不至于哪天改了一个,别的还是旧样子。
+ */
+@Composable
+fun MaskBlocks() {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(3) {
+            Box(
+                Modifier
+                    .size(width = BLOCK_WIDTH, height = BLOCK_HEIGHT)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(muted.copy(alpha = 0.28f))
+            )
         }
     }
 }

@@ -44,7 +44,7 @@ abstract class TodoDao {
         id: String,
         done: Boolean,
         savedAt: Long,
-        edit: TodoEditEntity,
+        edit: EditEntity,
     ) {
         setDone(id, done, savedAt)
         insertEdit(edit)
@@ -63,21 +63,24 @@ abstract class TodoDao {
 
     // ---- 版本 ----
 
-    @Query("SELECT * FROM todo_edit WHERE todo_id = :todoId ORDER BY saved_at ASC")
-    abstract fun observeEdits(todoId: String): Flow<List<TodoEditEntity>>
+    @Query(
+        "SELECT * FROM edit WHERE owner_type = 'todo' AND owner_id = :todoId " +
+            "ORDER BY saved_at ASC"
+    )
+    abstract fun observeEdits(todoId: String): Flow<List<EditEntity>>
 
-    @Query("SELECT COUNT(*) FROM todo_edit WHERE todo_id = :todoId")
+    @Query("SELECT COUNT(*) FROM edit WHERE owner_type = 'todo' AND owner_id = :todoId")
     abstract suspend fun editCount(todoId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    abstract suspend fun insertEdit(edit: TodoEditEntity)
+    abstract suspend fun insertEdit(edit: EditEntity)
 
-    @Query("DELETE FROM todo_edit WHERE todo_id = :todoId")
+    @Query("DELETE FROM edit WHERE owner_type = 'todo' AND owner_id = :todoId")
     abstract suspend fun deleteEdits(todoId: String)
 
     /** 新建待办:写本体 + 写第一版。 */
     @Transaction
-    open suspend fun create(todo: TodoEntity, firstEdit: TodoEditEntity) {
+    open suspend fun create(todo: TodoEntity, firstEdit: EditEntity) {
         upsert(todo)
         insertEdit(firstEdit)
     }
@@ -90,7 +93,7 @@ abstract class TodoDao {
         due: Long,
         startedAt: Long,
         savedAt: Long,
-        edit: TodoEditEntity,
+        edit: EditEntity,
     ) {
         updateContent(id, text, due, savedAt)
         insertEdit(edit)

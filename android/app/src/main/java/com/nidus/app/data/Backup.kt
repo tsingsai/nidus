@@ -83,37 +83,51 @@ object Backup {
             val notesJson = root.optJSONArray("notes") ?: error("文件内容不完整")
 
             val notes = ArrayList<NoteEntity>(notesJson.length())
-            val edits = ArrayList<NoteEditEntity>()
+            val edits = ArrayList<EditEntity>()
 
             for (i in 0 until notesJson.length()) {
                 val noteJson = notesJson.getJSONObject(i)
                 val noteId = noteJson.getString("id")
+                val editsJson = noteJson.optJSONArray("edits")
+
+                // 老备份里没有 activeSeconds —— 那就按每一版的时间重新累加,
+                // 否则恢复之后正面会显示"用时 0 秒"。
+                var recomputedSeconds = 0L
+                if (editsJson != null) {
+                    for (j in 0 until editsJson.length()) {
+                        val editJson = editsJson.getJSONObject(j)
+                        val startedAt = editJson.getLong("startedAt")
+                        val savedAt = editJson.getLong("savedAt")
+                        recomputedSeconds += ((savedAt - startedAt) / 1000).coerceAtLeast(0)
+
+                        edits += EditEntity(
+                            id = UUID.randomUUID().toString(),
+                            ownerType = EditEntity.NOTE,
+                            ownerId = noteId,
+                            content = editJson.getString("content"),
+                            startedAt = startedAt,
+                            savedAt = savedAt,
+                        )
+                    }
+                }
+
                 notes += NoteEntity(
                     id = noteId,
                     content = noteJson.getString("content"),
                     createdAt = noteJson.getLong("createdAt"),
                     savedAt = noteJson.getLong("savedAt"),
                     editCount = noteJson.optInt("editCount", 0),
+                    activeSeconds = noteJson.optLong("activeSeconds", recomputedSeconds)
+                        .takeIf { it > 0 } ?: recomputedSeconds,
                 )
-                val editsJson = noteJson.optJSONArray("edits") ?: continue
-                for (j in 0 until editsJson.length()) {
-                    val editJson = editsJson.getJSONObject(j)
-                    edits += NoteEditEntity(
-                        id = UUID.randomUUID().toString(),
-                        noteId = noteId,
-                        content = editJson.getString("content"),
-                        startedAt = editJson.getLong("startedAt"),
-                        savedAt = editJson.getLong("savedAt"),
-                    )
-                }
             }
 
             NidusDatabase.get(context).noteDao().replaceAll(notes, edits)
             notes.size
         }
 
-    private fun buildJson(notes: List<NoteEntity>, edits: List<NoteEditEntity>): String {
-        val editsByNote = edits.groupBy { it.noteId }
+    private fun buildJson(notes: List<NoteEntity>, edits: List<EditEntity>): String {
+        val editsByNote = edits.groupBy { it.ownerId }
         val noteArray = JSONArray()
 
         notes.forEach { note ->
@@ -122,6 +136,7 @@ object Backup {
             noteJson.put("createdAt", note.createdAt)
             noteJson.put("savedAt", note.savedAt)
             noteJson.put("editCount", note.editCount)
+            noteJson.put("activeSeconds", note.activeSeconds)
             noteJson.put("content", note.content)
 
             val versionArray = JSONArray()

@@ -8,16 +8,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.nidus.app.ui.model.Todo
 import kotlinx.coroutines.delay
@@ -77,34 +82,74 @@ fun TodoBubble(
 @Composable
 private fun TodoBack(todo: Todo, now: LocalDateTime) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelStyle = MaterialTheme.typography.labelSmall
+    val timeStyle = remember(labelStyle) { labelStyle.copy(fontFeatureSettings = "tnum") }
+
+    // 背面是一条被切成若干**固定车位**的行:每个槽宽度不随内容有无而变,
+    // 这样不同待办之间的列能对齐 —— 有 ×N 的、没 ×N 的、已完成的,位置都对得上。
+    val editSlot = remember(measurer, labelStyle, density) {
+        with(density) { measurer.measure(AnnotatedString("×99"), labelStyle).size.width.toDp() }
+    }
+    val doneSlot = remember(measurer, labelStyle, density) {
+        with(density) { measurer.measure(AnnotatedString("已完成"), labelStyle).size.width.toDp() }
+    }
+    val countSlot = remember(measurer, labelStyle, density) {
+        with(density) { measurer.measure(AnnotatedString("0000"), labelStyle).size.width.toDp() }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 背面看的是**到期那一刻**,不是创建时间 —— 创建时间属于编辑历史
+        // 车位一:到期那一刻
         Text(
             text = todo.due?.let { dueLabel(it) } ?: "不设日期",
-            style = MaterialTheme.typography.labelSmall,
+            style = timeStyle,
             color = muted,
+            maxLines = 1,
+            softWrap = false,
         )
-        // 具体到期时刻留在背面;这里只放"还剩多久"这一类相对时间
-        if (todo.done) {
-            Spacer(Modifier.size(10.dp))
-            Text(
-                text = "已完成",
-                style = MaterialTheme.typography.labelSmall,
-                color = muted,
-            )
+
+        // 车位二:×N —— 和记事背面同一个位置
+        Spacer(Modifier.size(10.dp))
+        Box(Modifier.width(editSlot)) {
+            if (todo.versions > 1) {
+                Text(
+                    text = "×${todo.versions}",
+                    style = labelStyle,
+                    color = muted,
+                )
+            }
         }
+
+        // 车位三:已完成 —— 固定在 ×N 之后
+        Spacer(Modifier.size(10.dp))
+        Box(Modifier.width(doneSlot)) {
+            if (todo.done) {
+                Text(
+                    text = "已完成",
+                    style = labelStyle,
+                    color = muted,
+                )
+            }
+        }
+
         Spacer(Modifier.weight(1f))
-        if (todo.noteId != null) {
-            // 回形针:表示它来自某一天的那条记事。点了暂时不响应。
+
+        // 车位四:字数
+        Box(Modifier.width(countSlot), contentAlignment = Alignment.CenterEnd) {
             Text(
-                text = "📎",
-                style = MaterialTheme.typography.labelSmall,
+                text = todo.text.length.toString(),
+                style = labelStyle,
                 color = muted,
             )
         }
+        Spacer(Modifier.size(8.dp))
+
+        // 车位五:三个灰方块
+        MaskBlocks()
     }
 }
 

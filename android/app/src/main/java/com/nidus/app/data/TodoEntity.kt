@@ -29,24 +29,3 @@ data class TodoEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "saved_at") val savedAt: Long,
 )
-
-/**
- * 待办的一个版本。编辑待办时追加一行,和记事的版本记录是同一套思路。
- *
- * [startedAt] 是"打开编辑卡片"的那一刻,[savedAt] 是按下确定的时刻。
- * **第一版(创建)没有开始时间**,两个值相同 —— 弹窗据此只显示一个时间。
- */
-@Entity(
-    tableName = "todo_edit",
-    indices = [Index(value = ["todo_id"])],
-)
-data class TodoEditEntity(
-    @PrimaryKey val id: String,
-    @ColumnInfo(name = "todo_id") val todoId: String,
-    val text: String,
-    val due: Long,
-    /** 这一版的完成状态。勾掉 / 取消勾掉也记一版,所以它要跟着版本走。 */
-    val done: Boolean = false,
-    @ColumnInfo(name = "started_at") val startedAt: Long,
-    @ColumnInfo(name = "saved_at") val savedAt: Long,
-)

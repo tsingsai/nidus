@@ -82,7 +82,7 @@ class NoteRepository(context: Context) {
             SearchScope.TRASH -> dao.allTrashNotes()
             SearchScope.TODO -> emptyList()
         }
-        val editsByNote = dao.allEdits().groupBy { it.noteId }
+        val editsByNote = dao.allEdits().groupBy { it.ownerId }
 
         val hits = ArrayList<SearchHit>()
         notes.forEach { entity ->
@@ -182,9 +182,10 @@ class NoteRepository(context: Context) {
             )
         )
         dao.insertEdit(
-            NoteEditEntity(
+            EditEntity(
                 id = UUID.randomUUID().toString(),
-                noteId = id,
+                ownerType = EditEntity.NOTE,
+                ownerId = id,
                 content = content,
                 startedAt = createdAtMillis,
                 savedAt = savedAt,
@@ -205,9 +206,10 @@ class NoteRepository(context: Context) {
         // 只把这**一次**写的时间加进去,不是"首尾相减"
         dao.addActiveSeconds(id, ((savedAt - startedAtMillis) / 1000).coerceAtLeast(0))
         dao.insertEdit(
-            NoteEditEntity(
+            EditEntity(
                 id = UUID.randomUUID().toString(),
-                noteId = id,
+                ownerType = EditEntity.NOTE,
+                ownerId = id,
                 content = content,
                 startedAt = startedAtMillis,
                 savedAt = savedAt,
@@ -228,7 +230,7 @@ private fun NoteEntity.toNote(): Note {
     )
 }
 
-private fun NoteEditEntity.toNoteEdit(): NoteEdit {
+private fun EditEntity.toNoteEdit(): NoteEdit {
     val zone = ZoneId.systemDefault()
     return NoteEdit(
         id = id,

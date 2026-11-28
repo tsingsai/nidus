@@ -15,17 +15,16 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
  * 库名是 `nidus_enc.db` —— 和以前的明文库 `nidus.db` 分开。
  * 旧文件留在原处不读,里面是测试数据,需要时手动删。
  *
- * version = 8:todo_edit 加 done 列(勾掉 / 取消勾掉也记一版)。
+ * version = 9:三张版本表合并成一张 edit(记事 / 待办 / 碑共用)。
  * **破坏性迁移**:版本变化时清空重建,不写迁移脚本。发布前必须换成正规模移。
  */
 @Database(
     entities = [
         NoteEntity::class,
-        NoteEditEntity::class,
         TodoEntity::class,
-        TodoEditEntity::class,
+        EditEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class NidusDatabase : RoomDatabase() {

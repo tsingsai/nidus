@@ -102,9 +102,10 @@ object SeedData {
 
         // 第一版:最初写下的那一次
         dao.insertEdit(
-            NoteEditEntity(
+            EditEntity(
                 id = UUID.randomUUID().toString(),
-                noteId = noteId,
+                ownerType = EditEntity.NOTE,
+                ownerId = noteId,
                 content = content,
                 startedAt = started.toMillis(zone),
                 savedAt = savedAt.toMillis(zone),
@@ -118,9 +119,10 @@ object SeedData {
             activeSeconds += Duration.between(started, savedAt).seconds
             content += "(改${i + 1})"
             dao.insertEdit(
-                NoteEditEntity(
+                EditEntity(
                     id = UUID.randomUUID().toString(),
-                    noteId = noteId,
+                    ownerType = EditEntity.NOTE,
+                    ownerId = noteId,
                     content = content,
                     startedAt = started.toMillis(zone),
                     savedAt = savedAt.toMillis(zone),
@@ -174,10 +176,11 @@ object SeedData {
                     createdAt = createdAt.toMillis(zone),
                     savedAt = createdAt.toMillis(zone),
                 ),
-                firstEdit = TodoEditEntity(
+                firstEdit = EditEntity(
                     id = UUID.randomUUID().toString(),
-                    todoId = id,
-                    text = seed.text,
+                    ownerType = EditEntity.TODO,
+                    ownerId = id,
+                    content = seed.text,
                     due = dueMillis,
                     done = seed.done,
                     startedAt = createdAt.toMillis(zone),

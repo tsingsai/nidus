@@ -8,7 +8,7 @@ import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 对 note / note_edit 两张表的读写入口。
+ * 对 note 表、以及 edit 表里 `owner_type = 'note'` 那些行的读写入口。
  *
  * 用抽象类而不是接口:恢复备份、彻底删除都需要"多步操作在一个事务里完成",
  * 而带方法体的 @Transaction 方法要写在抽象类上。
@@ -49,18 +49,21 @@ abstract class NoteDao {
     @Query("SELECT * FROM note WHERE deleted_at = 0 ORDER BY created_at ASC")
     abstract suspend fun allNotes(): List<NoteEntity>
 
-    /** 全部版本。导出备份用。 */
-    @Query("SELECT * FROM note_edit")
-    abstract suspend fun allEdits(): List<NoteEditEntity>
+    /** 全部记事的版本。导出备份用。 */
+    @Query("SELECT * FROM edit WHERE owner_type = 'note'")
+    abstract suspend fun allEdits(): List<EditEntity>
 
     // ---- 版本记录 ----
 
     /** 某条记事的所有版本,按保存时间正序。 */
-    @Query("SELECT * FROM note_edit WHERE note_id = :noteId ORDER BY saved_at ASC")
-    abstract fun observeEdits(noteId: String): Flow<List<NoteEditEntity>>
+    @Query(
+        "SELECT * FROM edit WHERE owner_type = 'note' AND owner_id = :noteId " +
+            "ORDER BY saved_at ASC"
+    )
+    abstract fun observeEdits(noteId: String): Flow<List<EditEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    abstract suspend fun insertEdit(edit: NoteEditEntity)
+    abstract suspend fun insertEdit(edit: EditEntity)
 
     // ---- 回收站 ----
 
@@ -84,7 +87,7 @@ abstract class NoteDao {
     @Query("UPDATE note SET deleted_at = 0 WHERE id = :id")
     abstract suspend fun restoreFromTrash(id: String)
 
-    @Query("DELETE FROM note_edit WHERE note_id = :noteId")
+    @Query("DELETE FROM edit WHERE owner_type = 'note' AND owner_id = :noteId")
     abstract suspend fun deleteEditsFor(noteId: String)
 
     @Query("DELETE FROM note WHERE id = :id")
@@ -109,7 +112,10 @@ abstract class NoteDao {
         deleteTrashNotes()
     }
 
-    @Query("DELETE FROM note_edit WHERE note_id IN (SELECT id FROM note WHERE deleted_at > 0)")
+    @Query(
+        "DELETE FROM edit WHERE owner_type = 'note' AND owner_id IN " +
+            "(SELECT id FROM note WHERE deleted_at > 0)"
+    )
     abstract suspend fun deleteTrashEdits()
 
     @Query("DELETE FROM note WHERE deleted_at > 0")
@@ -120,21 +126,21 @@ abstract class NoteDao {
     @Query("DELETE FROM note")
     abstract suspend fun clearNotes()
 
-    @Query("DELETE FROM note_edit")
+    @Query("DELETE FROM edit WHERE owner_type = 'note'")
     abstract suspend fun clearEdits()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertNotes(notes: List<NoteEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    abstract suspend fun insertEdits(edits: List<NoteEditEntity>)
+    abstract suspend fun insertEdits(edits: List<EditEntity>)
 
     /**
-     * 用备份的内容**整个替换**现有数据(回收站也一起清掉)。
+     * 用备份的内容**整个替换**现有记事(回收站也一起清掉)。
      * 放在事务里:中途出错就回滚,不会出现"清空了但没写进去"的半死状态。
      */
     @Transaction
-    open suspend fun replaceAll(notes: List<NoteEntity>, edits: List<NoteEditEntity>) {
+    open suspend fun replaceAll(notes: List<NoteEntity>, edits: List<EditEntity>) {
         clearNotes()
         clearEdits()
         insertNotes(notes)
