@@ -108,10 +108,25 @@ fun MemorialScreen(
     }
     LaunchedEffect(Unit) { shown = true }
 
-    // 默认面:正面
+    // 一天 = 一个气泡。所以先把同一 (月, 日) 的聚到一组。
+    // 放在前面:下面的"整体翻面"要先知道有哪些天。
+    val days: List<MemorialDay> = remember(memorials) {
+        memorials
+            .groupBy { it.month to it.day }
+            .map { (md, list) ->
+                MemorialDay(
+                    month = md.first,
+                    day = md.second,
+                    items = list.sortedBy { it.createdAt },
+                )
+            }
+            .sortedWith(compareBy({ it.month }, { it.day }))
+    }
+
+    // 默认面:正面。按"每一条纪念"记 —— 同一天的几条各自独立翻面。
     val faceOverrides = remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var flipStage by remember { mutableStateOf(0) }
-    fun faceOf(m: Memorial): Boolean = faceOverrides.value[m.id] ?: true
+    fun faceOf(memorial: Memorial): Boolean = faceOverrides.value[memorial.id] ?: true
 
     fun cycleFaces() {
         when {
@@ -136,26 +151,21 @@ fun MemorialScreen(
     // 分组:月 / 日
     var groupByMonth by remember { mutableStateOf(true) }
 
-    val sections: List<Pair<String, List<Memorial>>> = remember(memorials, groupByMonth) {
-        if (memorials.isEmpty()) {
+    val sections: List<Pair<String, List<MemorialDay>>> = remember(days, groupByMonth) {
+        if (days.isEmpty()) {
             emptyList()
         } else if (!groupByMonth) {
-            // 选「日」:按日子分段,和按月一样有标题
-            memorials
-                .groupBy { it.month to it.day }
-                .toSortedMap(compareBy({ it.first }, { it.second }))
-                .map { (md, list) -> "${md.first}月${md.second}日" to list }
+            // 选「日」:每一天一段,标题就是那一天
+            days.map { "${it.month}月${it.day}日" to listOf(it) }
         } else {
-            memorials.groupBy { it.month }.toSortedMap().map { (month, list) ->
+            days.groupBy { it.month }.toSortedMap().map { (month, list) ->
                 "${month}月" to list
             }
         }
     }
 
-    // 这一天有几条纪念 —— 背面显示「N 条」
-    val dayCounts = remember(memorials) {
-        memorials.groupingBy { it.month to it.day }.eachCount()
-    }
+    // 这一天有几条纪念 —— 背面要显示
+    // (气泡自己会算 items.size,这里不再单独存一份)
 
     // 圆环
     var ringId by remember { mutableStateOf<String?>(null) }
@@ -169,10 +179,9 @@ fun MemorialScreen(
     val vibrator = remember { context.getSystemService(Vibrator::class.java) }
 
     // 某一条纪念的编辑记录
-    var dayPanel by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var historyId by remember { mutableStateOf<String?>(null) }
-    val historyVersions by remember(historyId) {
-        val id = historyId
+    var historyMemorial by remember { mutableStateOf<Memorial?>(null) }
+    val historyVersions by remember(historyMemorial) {
+        val id = historyMemorial?.id
         if (id == null) flowOf(emptyList()) else repository.observeVersions(id)
     }.collectAsState(initial = emptyList())
 
@@ -297,53 +306,62 @@ fun MemorialScreen(
                                     style = MaterialTheme.typography.labelLarge
                                         .copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
+                                    // 靠左 —— 居中会和正面那些「第 N 年」的线撞在一起
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 8.dp),
                                 )
                             }
                         }
-                        items(items = section.second, key = { it.id }) { memorial ->
-                            MemorialBubble(
-                                memorial = memorial,
-                                sameDayCount = dayCounts[memorial.month to memorial.day] ?: 1,
-                                flipped = faceOf(memorial),
-                                highlighted = ringId == memorial.id,
-                                dimmed = ringId != null && ringId != memorial.id,
-                                thisYear = thisYear,
-                                onToggleFlip = {
-                                    if (ringId == null) {
-                                        faceOverrides.value =
-                                            faceOverrides.value + (memorial.id to !faceOf(memorial))
-                                    } else {
-                                        closeRing()
-                                    }
-                                },
-                                onLongPressBack = {
-                                    // 背面长按:看这一天(标题就是那一天)
-                                    if (ringId == null) dayPanel = memorial.month to memorial.day
-                                },
-                                onRingStart = { position ->
-                                    ringId = memorial.id
-                                    ringCenter = position
-                                    ringSector = null
-                                    ringUpgraded = false
-                                },
-                                onRingMove = { position ->
-                                    if (ringId == memorial.id) {
-                                        val next = sectorAt(position, ringCenter, innerPx, outerPx)
-                                        if (next != ringSector) {
-                                            ringSector = next
-                                            if (next != RingSector.LEFT && next != RingSector.RIGHT) {
-                                                ringUpgraded = false
+                        items(items = section.second, key = { "${it.month}-${it.day}" }) { day ->
+                            // 一天一组:同一天的几条就是几个气泡挨在一起,各自独立翻面。
+                            // 组内间距(6dp)比天与天之间(12dp)小,视觉上成一组。
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                day.items.forEach { memorial ->
+                                    MemorialBubble(
+                                        memorial = memorial,
+                                        thisYear = thisYear,
+                                        // 月分组时段标题只有月份,正面要补日期
+                                        showDateOnFront = groupByMonth,
+                                        flipped = faceOf(memorial),
+                                        highlighted = ringId == memorial.id,
+                                        dimmed = ringId != null && ringId != memorial.id,
+                                        onToggleFlip = {
+                                            if (ringId == null) {
+                                                faceOverrides.value = faceOverrides.value +
+                                                    (memorial.id to !faceOf(memorial))
+                                            } else {
+                                                closeRing()
                                             }
-                                        }
-                                    }
-                                },
-                                onRingEnd = { commitRing() },
-                                onRingCancel = { closeRing() },
-                            )
+                                        },
+                                        onLongPressBack = {
+                                            if (ringId == null) historyMemorial = memorial
+                                        },
+                                        onRingStart = { position ->
+                                            ringId = memorial.id
+                                            ringCenter = position
+                                            ringSector = null
+                                            ringUpgraded = false
+                                        },
+                                        onRingMove = { position ->
+                                            if (ringId == memorial.id) {
+                                                val next = sectorAt(position, ringCenter, innerPx, outerPx)
+                                                if (next != ringSector) {
+                                                    ringSector = next
+                                                    if (next != RingSector.LEFT && next != RingSector.RIGHT) {
+                                                        ringUpgraded = false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onRingEnd = { commitRing() },
+                                        onRingCancel = { closeRing() },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -355,7 +373,7 @@ fun MemorialScreen(
             fontSize = 14.sp,
             dimmed = ringId != null,
             onClick = { if (ringId == null) close() },
-            searchable = false,
+            searchable = true,
             onOpenSearch = { if (ringId == null) onOpenSearch() },
             vibrate = { vibrator?.vibrate(VibrationEffect.createOneShot(40, 255)) },
             modifier = Modifier
@@ -393,23 +411,27 @@ fun MemorialScreen(
             )
         }
 
-        if (historyId != null) {
+        historyMemorial?.let { memorial ->
             NoteEditHistoryDialog(
-                edits = historyVersions.map { it.toNoteEdit() },
-                onDismiss = { historyId = null },
-            )
-        }
-
-        dayPanel?.let { (month, day) ->
-            TodayPanel(
-                month = month,
-                day = day,
-                items = memorials
-                    .filter { it.month == month && it.day == day }
-                    .sortedBy { it.createdAt },
-                thisYear = LocalDate.now().year,
-                onLongPressItem = { historyId = it.id },
-                onDismiss = { dayPanel = null },
+                edits = historyVersions.map { edit ->
+                    val savedAt = java.time.LocalDateTime.ofInstant(
+                        java.time.Instant.ofEpochMilli(edit.savedAt),
+                        java.time.ZoneId.systemDefault(),
+                    )
+                    NoteEdit(
+                        id = edit.id,
+                        startedAt = java.time.LocalDateTime.ofInstant(
+                            java.time.Instant.ofEpochMilli(edit.startedAt),
+                            java.time.ZoneId.systemDefault(),
+                        ),
+                        savedAt = savedAt,
+                        content = edit.content,
+                        // 这一版是在第几周年改的
+                        ruleLabel = "改于 ${(savedAt.year - memorial.startYear).coerceAtLeast(0)} 周年",
+                    )
+                },
+                onDismiss = { historyMemorial = null },
+                subtitle = "纪念 ${memorial.startYear}年${memorial.month}月${memorial.day}日",
             )
         }
 
@@ -442,13 +464,23 @@ fun MemorialScreen(
                 initial = null,
                 thisYear = thisYear,
                 topInsetPx = sheetTopPx,
+                onCheckExists = { month, day -> repository.existsOn(month, day) },
                 onDismiss = { creating = false },
                 onConfirm = { month, day, year, content ->
                     creating = false
                     if (content.isNotBlank()) {
                         scope.launch {
-                            repository.create(month, day, year, content)
-                            Toast.makeText(context, "已立碑", Toast.LENGTH_SHORT).show()
+                            val ok = repository.create(month, day, year, content)
+                            Toast.makeText(
+                                context,
+                                if (ok) {
+                                    "已立纪念"
+                                } else {
+                                    // 提示里写清是哪一天,不用"这一天"这种相对说法
+                                    "${month}月${day}日已经有一条纪念了，去编辑它"
+                                },
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     }
                 },
@@ -461,6 +493,8 @@ fun MemorialScreen(
                 initial = editing,
                 thisYear = thisYear,
                 topInsetPx = sheetTopPx,
+                // 编辑时排除自己,不然会说自己重复
+                onCheckExists = { month, day -> repository.existsOn(month, day, editing.id) },
                 onDismiss = { sheetSeed = null },
                 onConfirm = { month, day, year, content ->
                     val id = editing.id
@@ -474,7 +508,16 @@ fun MemorialScreen(
     }
 }
 
-/** 「月 / 日」两档。碑没有年份和时刻,所以不需要四格。 */
+/** 列表里的一行:一天 + 这一天的所有纪念。 */
+private data class MemorialDay(
+    val month: Int,
+    val day: Int,
+    val items: List<Memorial>,
+) {
+    val key: String get() = "$month-$day"
+}
+
+/** 「月 / 日」两档。纪念没有年份和时刻,所以不需要四格。 */
 @Composable
 private fun GroupSwitch(byMonth: Boolean, onToggle: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     Row(
@@ -507,80 +550,6 @@ private fun GroupSwitch(byMonth: Boolean, onToggle: (Boolean) -> Unit, modifier:
     }
 }
 
-/**
- * 这一天的所有纪念。长按背面进来,标题就是那一天。
- *
- * 一年内可以编辑的那条正常显示;超过一年编辑窗口的变淡并标「已过」。
- * 长按其中一条 → 那一条的编辑记录。
- */
-@Composable
-private fun TodayPanel(
-    month: Int,
-    day: Int,
-    items: List<Memorial>,
-    thisYear: Int,
-    onLongPressItem: (Memorial) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val now = LocalDateTime.now()
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "${month}月${day}日",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("✕") }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                items.forEachIndexed { index, memorial ->
-                    val editable = memorial.isEditable(now)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(memorial.id) {
-                                // 只长按,不点击 —— 点会误触
-                                detectTapGestures(
-                                    onLongPress = { onLongPressItem(memorial) },
-                                )
-                            }
-                            .padding(vertical = 12.dp)
-                            .alpha(if (editable) 1f else 0.45f),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "第${memorial.anniversary(thisYear)}年",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.size(10.dp))
-                        Text(
-                            text = "×${memorial.versions}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = if (editable) "编辑记录" else "已过编辑期",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (index != items.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
-        }
-    }
-}
 
 private fun com.nidus.app.data.EditEntity.toNoteEdit(): NoteEdit {
     val zone = ZoneId.systemDefault()

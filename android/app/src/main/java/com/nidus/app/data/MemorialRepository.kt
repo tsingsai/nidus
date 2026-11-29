@@ -2,7 +2,9 @@ package com.nidus.app.data
 
 import android.content.Context
 import com.nidus.app.ui.model.Memorial
+import com.nidus.app.ui.model.SearchHit
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -39,20 +41,35 @@ class MemorialRepository(context: Context) {
         }
 
     /**
+     * 这一天、这一次是不是已经有一条了(新建前实时检查用)。
+     *
+     * [ignoreId] 是"编辑时排除自己" —— 编辑已有的那条时不该报重复。
+     */
+    suspend fun existsOn(month: Int, day: Int, ignoreId: String? = null): Boolean {
+        val year = nextOccurrenceYear(month, day)
+        val existing = dao.byMonthDayYear(month, day, year) ?: return false
+        return existing.id != ignoreId
+    }
+
+    /**
      * 新建一个纪念。
      *
      * [year] 是"属于哪一年的那一次":今年这一天还没到就是今年,已经过了就是明年。
-     * 同一天可以有多条(不同年份建的),各自独立。
+     *
+     * **同一天同一年已经有的话,不新建也不覆盖** —— 返回 `false`,
+     * 由界面提示"去编辑那一条"。直接覆盖会有歧义。
      */
     suspend fun create(
         month: Int,
         day: Int,
         startYear: Int,
         content: String,
-    ): String {
+    ): Boolean {
+        val year = nextOccurrenceYear(month, day)
+        if (dao.byMonthDayYear(month, day, year) != null) return false
+
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        val year = nextOccurrenceYear(month, day)
 
         dao.create(
             memorial = MemorialEntity(
@@ -74,7 +91,7 @@ class MemorialRepository(context: Context) {
                 savedAt = now,
             ),
         )
-        return id
+        return true
     }
 
     /** 改已有的那条。**超过一年就不让改了** —— 要写新的就新建。 */
@@ -111,6 +128,59 @@ class MemorialRepository(context: Context) {
                 savedAt = now,
             ),
         )
+    }
+
+    /**
+     * 搜纪念。和记事、待办一样:当前内容没命中、但某一版历史里有,也算命中。
+     *
+     * 排序用**那一天的日期**(月日 + 它属于的那一年)。
+     */
+    suspend fun search(query: String): List<SearchHit> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+
+        val all = dao.observeAll().first()
+        val hits = ArrayList<SearchHit>()
+
+        all.forEach { entity ->
+            val memorial = entity.toMemorial(versions = dao.editCount(entity.id).coerceAtLeast(1))
+
+            val versions = if (entity.content.contains(keyword, ignoreCase = true)) {
+                emptyList()
+            } else {
+                dao.observeEdits(entity.id).first()
+            }
+            val hitIndex = versions.indexOfLast { it.content.contains(keyword, ignoreCase = true) }
+
+            val source = when {
+                entity.content.contains(keyword, ignoreCase = true) -> entity.content
+                hitIndex >= 0 -> versions[hitIndex].content
+                else -> return@forEach
+            }
+            val at = source.indexOf(keyword, ignoreCase = true)
+            if (at < 0) return@forEach
+
+            val start = (at - 12).coerceAtLeast(0)
+            val end = (at + keyword.length + 12).coerceAtMost(source.length)
+            val prefix = if (start > 0) "…" else ""
+            val suffix = if (end < source.length) "…" else ""
+            val excerpt = prefix + source.substring(start, end) + suffix
+
+            hits += SearchHit(
+                id = memorial.id,
+                text = memorial.content,
+                excerpt = excerpt,
+                excerptMatchStart = prefix.length + (at - start),
+                excerptMatchLength = keyword.length,
+                versionLabel = if (hitIndex >= 0) "第 ${hitIndex + 1} 版" else null,
+                groupTime = runCatching { LocalDate.of(memorial.year, memorial.month, memorial.day) }
+                    .getOrElse { LocalDate.of(memorial.year, 1, 1) }
+                    .atStartOfDay(),
+                memorial = memorial,
+            )
+        }
+
+        return hits.sortedByDescending { it.groupTime }
     }
 
     suspend fun purge(id: String) {

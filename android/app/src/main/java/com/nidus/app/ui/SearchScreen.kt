@@ -109,8 +109,9 @@ fun SearchScreen(
         if (id == null) flowOf(emptyList()) else repository.observeEdits(id)
     }.collectAsState(initial = emptyList())
 
-    // 待办搜索走另一个仓库 —— 三个范围的数据互不相干
+    // 待办搜索走另一个仓库 —— 四个范围的数据互不相干
     val todoRepository = remember { TodoRepository(context) }
+    val memorialRepository = remember { com.nidus.app.data.MemorialRepository(context) }
 
     // 输入停顿一下再查,免得每敲一个字都全量扫一遍
     LaunchedEffect(query, scope) {
@@ -120,10 +121,10 @@ fun SearchScreen(
         }
         delay(180)
         onHitsChange(
-            if (scope == SearchScope.TODO) {
-                todoRepository.search(query)
-            } else {
-                repository.search(query, scope)
+            when (scope) {
+                SearchScope.TODO -> todoRepository.search(query)
+                SearchScope.MEMORIAL -> memorialRepository.search(query)
+                else -> repository.search(query, scope)
             }
         )
     }
@@ -238,8 +239,48 @@ fun SearchScreen(
                                 )
                                 Spacer(Modifier.size(6.dp))
 
+                                val memorial = hit.memorial
                                 val todo = hit.todo
-                                if (todo != null) {
+                                if (memorial != null) {
+                                    MemorialBubble(
+                                        memorial = memorial,
+                                        thisYear = java.time.LocalDate.now().year,
+                                        showDateOnFront = true,
+                                        flipped = flippedIds.value.contains(memorial.id),
+                                        highlighted = ringNoteId == memorial.id,
+                                        dimmed = ringNoteId != null && ringNoteId != memorial.id,
+                                        onToggleFlip = {
+                                            if (ringNoteId == null) {
+                                                flippedIds.value =
+                                                    if (flippedIds.value.contains(memorial.id)) {
+                                                        flippedIds.value - memorial.id
+                                                    } else {
+                                                        flippedIds.value + memorial.id
+                                                    }
+                                            } else {
+                                                closeRing()
+                                            }
+                                        },
+                                        onLongPressBack = { },
+                                        onRingStart = { position ->
+                                            ringNoteId = memorial.id
+                                            ringCenter = position
+                                            ringSector = null
+                                            ringUpgraded = false
+                                        },
+                                        onRingMove = { position ->
+                                            if (ringNoteId == memorial.id) {
+                                                val next = sectorAt(position, ringCenter, innerPx, outerPx)
+                                                if (next != ringSector) {
+                                                    ringSector = next
+                                                    if (next != RingSector.LEFT) ringUpgraded = false
+                                                }
+                                            }
+                                        },
+                                        onRingEnd = { commitRing() },
+                                        onRingCancel = { closeRing() },
+                                    )
+                                } else if (todo != null) {
                                     // 待办命中的结果也用待办气泡,圆环和记事搜索一样只留「复制」
                                     TodoBubble(
                                         todo = todo,

@@ -50,6 +50,8 @@ private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy�
 fun NoteEditHistoryDialog(
     edits: List<NoteEdit>,
     onDismiss: () -> Unit,
+    /** 标题下面那一行补充说明(纪念用它写"这条纪念的是哪一天")。 */
+    subtitle: String? = null,
     /**
      * 要不要显示"用时"。
      *
@@ -94,6 +96,15 @@ fun NoteEditHistoryDialog(
                     TextButton(onClick = onDismiss) {
                         Text(text = "✕")
                     }
+                }
+                // 副标题在横线**上面** —— 先说这是哪条,再往下看各版
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -157,6 +168,8 @@ private fun EditRow(
             )
         }
         if (!createdOnly) {
+            // 大时间(开始)和小时间(结束)之间留一点空,两行挤在一起看不清
+            Spacer(Modifier.size(3.dp))
             Row {
                 // 同一天就不重复写日期,但要让出同样的宽度,时间才对得齐。
                 // 占位必须用 Spacer:空字符串的 Text 不一定会撑满给定宽度。

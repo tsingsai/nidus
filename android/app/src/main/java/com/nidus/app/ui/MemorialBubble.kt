@@ -29,27 +29,28 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nidus.app.ui.model.Memorial
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /**
- * 碑的气泡。
+ * 一条纪念的气泡。
  *
- * 外壳(翻转、圆角、底色、手势)用 [Bubble],和记事、待办是同一段代码。
+ * **一条 = 一个气泡**,同一天的几条就是几个气泡挨在一起,各自独立翻面。
  *
- * 正面 —— 碑的内容
- * 背面 —— 日期 ｜ ×N ｜ 周年 ｜ 字数 ｜ 三个灰块
+ * 正面 —— (月分组时先写日期)+ 内容 + 一条嵌「N 周年」的线
+ * 背面 —— 还剩/已过 N 天 · ×编辑次数 · 字数 · 三个灰块
  *
- * 背面的槽位和记事、待办是同一套模型(见规格 §6.5):每类信息占固定宽度,
- * 没有内容也留着位,这样几行之间的列才对得齐。
+ * 背面**不写日期** —— 创建时间和纪念的那一天可能不是同一天,写哪个都会让人误会。
  */
 @Composable
 fun MemorialBubble(
     memorial: Memorial,
-    /** 这一天一共有几条纪念。背面显示「N 条」。 */
-    sameDayCount: Int,
+    thisYear: Int,
+    /** 分段粒度是「月」时,正面要补上具体日期;「日」时段标题已经是日期了。 */
+    showDateOnFront: Boolean,
     flipped: Boolean,
     highlighted: Boolean,
     dimmed: Boolean,
-    thisYear: Int,
     onToggleFlip: () -> Unit,
     onLongPressBack: () -> Unit,
     onRingStart: (Offset) -> Unit,
@@ -62,14 +63,14 @@ fun MemorialBubble(
         highlighted = highlighted,
         dimmed = dimmed,
         onTap = onToggleFlip,
-        // 和记事一样:正面长按出圆环,背面长按看修改记录
+        // 和记事一样:正面长按出圆环,背面长按看这一条的编辑记录
         onLongPressStart = { position ->
             if (flipped) onRingStart(position) else onLongPressBack()
         },
         onLongPressMove = onRingMove,
         onLongPressEnd = onRingEnd,
         onLongPressCancel = onRingCancel,
-        // 和记事、待办一样只认中间那段
+        // 只认中间那段:圆环弹出来时左右要能露出来
         longPressFilter = { offset, size ->
             if (flipped) {
                 offset.x >= size.width * 0.25f && offset.x <= size.width * 0.75f
@@ -77,38 +78,28 @@ fun MemorialBubble(
                 true
             }
         },
-        back = { MemorialBack(memorial, thisYear, sameDayCount) },
-        front = { MemorialFront(memorial) },
+        back = { MemorialBack(memorial) },
+        front = { MemorialFront(memorial, thisYear, showDateOnFront) },
     )
 }
 
 @Composable
-private fun MemorialBack(memorial: Memorial, thisYear: Int, sameDayCount: Int) {
+private fun MemorialBack(memorial: Memorial) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelStyle = MaterialTheme.typography.labelSmall
 
-    // 槽位和记事对齐:
-    //   大时间(日期) │ 小时间的位置(第 N 年) │ ×N │ 字数 │ 灰框
-    // 量完再加一点余量 —— 取整误差会让最后一个字被裁掉。
-    val dateSlot = remember(measurer, labelStyle, density) {
+    // 槽位:还剩多少天 │ ×编辑次数 │ 字数 │ 灰块
+    val daysSlot = remember(measurer, labelStyle, density) {
         with(density) {
-            measurer.measure(AnnotatedString("12月31日"), labelStyle).size.width.toDp() + 8.dp
+            measurer.measure(AnnotatedString("已过 999 天"), labelStyle).size.width.toDp() + 8.dp
         }
     }
-    val yearSlot = remember(measurer, labelStyle, density) {
-        with(density) {
-            // 「第」+ 两个数字 + 「年」,只留数字本身的宽度,不留空白
-            measurer.measure(AnnotatedString("第99年"), labelStyle).size.width.toDp()
-        }
+    val editSlot = remember(measurer, labelStyle, density) {
+        with(density) { measurer.measure(AnnotatedString("×99"), labelStyle).size.width.toDp() }
     }
-    // ×N 那个槽在这里是「N 条」—— 说的是**这一天有几条纪念**,
-    // 不是这一条改过几版。改过几版要进「这一日」里才看得到。
-    val countSlotOfDay = remember(measurer, labelStyle, density) {
-        with(density) { measurer.measure(AnnotatedString("99 条"), labelStyle).size.width.toDp() }
-    }
-    val countSlot = remember(measurer, labelStyle, density) {
+    val charSlot = remember(measurer, labelStyle, density) {
         with(density) { measurer.measure(AnnotatedString("0000"), labelStyle).size.width.toDp() }
     }
 
@@ -116,27 +107,26 @@ private fun MemorialBack(memorial: Memorial, thisYear: Int, sameDayCount: Int) {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 车位一:大时间 —— 几月几日
+        // 车位一:距离那一天还有多久
         Text(
-            text = "${memorial.month}月${memorial.day}日",
-            style = labelStyle.copy(fontFeatureSettings = "tnum"),
+            text = daysFromToday(memorial),
+            style = labelStyle,
             color = muted,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.width(dateSlot),
+            modifier = Modifier.width(daysSlot),
         )
 
-        // 车位二:这一天有几条(1 条也显示)。
-        // 第 N 年不放在背面 —— 它嵌在正面的分割线里(和编辑记录那样)。
-        Spacer(Modifier.size(12.dp))
-        Box(Modifier.width(countSlotOfDay)) {
-            Text("$sameDayCount 条", style = labelStyle, color = muted)
+        // 车位二:改过几次(含创建那一版)
+        Spacer(Modifier.size(10.dp))
+        Box(Modifier.width(editSlot)) {
+            Text("×${memorial.versions}", style = labelStyle, color = muted)
         }
 
         Spacer(Modifier.weight(1f))
 
-        // 车位四:字数
-        Box(Modifier.width(countSlot), contentAlignment = Alignment.CenterEnd) {
+        // 车位三:字数
+        Box(Modifier.width(charSlot), contentAlignment = Alignment.CenterEnd) {
             Text(memorial.content.length.toString(), style = labelStyle, color = muted)
         }
         Spacer(Modifier.size(8.dp))
@@ -146,13 +136,21 @@ private fun MemorialBack(memorial: Memorial, thisYear: Int, sameDayCount: Int) {
 }
 
 @Composable
-private fun MemorialFront(memorial: Memorial) {
+private fun MemorialFront(memorial: Memorial, thisYear: Int, showDate: Boolean) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    // 超过两行就折叠,和记事正面一样的处理
-    var hasOverflow by remember(memorial.id) { mutableStateOf(false) }
     var expanded by remember(memorial.id) { mutableStateOf(false) }
+    var hasOverflow by remember(memorial.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth()) {
+        // 第一行:哪一天 + 现在是第几周年。日期每条都标,不靠段标题。
+        Text(
+            text = "${memorial.month}月${memorial.day}日　现 ${memorial.anniversary(thisYear)} 周年",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = "tnum",
+            ),
+            color = muted,
+        )
+        Spacer(Modifier.size(6.dp))
         Text(
             text = memorial.content,
             style = MaterialTheme.typography.bodyLarge,
@@ -180,4 +178,19 @@ private fun MemorialFront(memorial: Memorial) {
             }
         }
     }
+}
+
+/**
+ * 距**下一次**这一天还有多少天。
+ *
+ * 纪念是每年一次的,所以永远看"下一次",不看这一条属于哪一年 ——
+ * 那一年的日子过了,下一次自然就是明年。
+ */
+private fun daysFromToday(memorial: Memorial): String {
+    val today = LocalDate.now()
+    val thisYear = runCatching { LocalDate.of(today.year, memorial.month, memorial.day) }
+        .getOrNull() ?: return ""
+    val next = if (thisYear.isBefore(today)) thisYear.plusYears(1) else thisYear
+    val days = ChronoUnit.DAYS.between(today, next)
+    return if (days == 0L) "就是今天" else "$days 天后"
 }

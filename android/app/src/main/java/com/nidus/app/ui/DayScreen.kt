@@ -664,13 +664,22 @@ fun DayScreen(
                 defaultContent = source.content,
                 thisYear = LocalDate.now().year,
                 topInsetPx = sheetTopPx,
+                onCheckExists = { month, day -> memorialRepository.existsOn(month, day) },
                 onDismiss = { memorialSource = null },
                 onConfirm = { month, day, year, content ->
                     memorialSource = null
                     if (content.isNotBlank()) {
                         scope.launch {
-                            memorialRepository.create(month, day, year, content)
-                            Toast.makeText(context, "已立碑", Toast.LENGTH_SHORT).show()
+                            val ok = memorialRepository.create(month, day, year, content)
+                            Toast.makeText(
+                                context,
+                                if (ok) {
+                                    "已立纪念"
+                                } else {
+                                    "${month}月${day}日已经有一条纪念了，去纪念碑谷编辑它"
+                                },
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     }
                 },

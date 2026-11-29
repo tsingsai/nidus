@@ -12,6 +12,9 @@ enum class SearchScope {
 
     /** 待办页发起的搜索:只搜待办。 */
     TODO,
+
+    /** 纪念碑谷发起的搜索:只搜纪念。 */
+    MEMORIAL,
 }
 
 /**
@@ -39,4 +42,5 @@ data class SearchHit(
     val groupTime: LocalDateTime,
     val note: Note? = null,
     val todo: Todo? = null,
+    val memorial: Memorial? = null,
 )

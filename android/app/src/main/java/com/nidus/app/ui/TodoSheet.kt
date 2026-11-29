@@ -1,4 +1,4 @@
-package com.nidus.app.ui
+﻿package com.nidus.app.ui
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.background
@@ -250,7 +250,7 @@ fun TodoSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TimeWheel(
+                NumberWheel(
                     values = (0..23).toList(),
                     selected = hour,
                     enabled = timeEnabled,
@@ -258,7 +258,7 @@ fun TodoSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Text(":", style = MaterialTheme.typography.bodyLarge)
-                TimeWheel(
+                NumberWheel(
                     values = (0..59).toList(),
                     selected = minute,
                     enabled = timeEnabled,
@@ -266,7 +266,7 @@ fun TodoSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Text(":", style = MaterialTheme.typography.bodyLarge)
-                TimeWheel(
+                NumberWheel(
                     values = (0..59).toList(),
                     selected = second,
                     enabled = timeEnabled,
@@ -313,61 +313,6 @@ private fun SectionLabel(text: String, enabled: Boolean = true) {
     )
 }
 
-/**
- * 一列数字:上下滚动,点一下选中。
- *
- * 选中的那一格底色加深,并且滚动到中间 —— 一眼看到当前值。
- */
-@Composable
-private fun TimeWheel(
-    values: List<Int>,
-    selected: Int,
-    enabled: Boolean,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = selected)
-    Box(
-        modifier = modifier
-            .height(120.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        LazyColumn(
-            state = state,
-            modifier = Modifier.fillMaxSize(),
-            // 没选日期时不能滚
-            userScrollEnabled = enabled,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 42.dp),
-        ) {
-            items(values) { value ->
-                val isSelected = value == selected
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                Color.Transparent
-                            }
-                        )
-                        .clickable(enabled = enabled) { onSelect(value) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = value.toString().padStart(2, '0'),
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun DueChip(

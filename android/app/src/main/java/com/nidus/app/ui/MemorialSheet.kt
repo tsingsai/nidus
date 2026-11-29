@@ -1,4 +1,4 @@
-package com.nidus.app.ui
+﻿package com.nidus.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.nidus.app.ui.model.Memorial
+import java.time.DayOfWeek
 import java.time.LocalDate
 
 /**
@@ -56,6 +58,8 @@ fun MemorialSheet(
     defaultContent: String = "",
     thisYear: Int,
     topInsetPx: Float,
+    /** 实时查"这一天已经有了吗"。编辑时要把自己排除掉。 */
+    onCheckExists: suspend (month: Int, day: Int) -> Boolean,
     onDismiss: () -> Unit,
     onConfirm: (month: Int, day: Int, startYear: Int, content: String) -> Unit,
 ) {
@@ -68,6 +72,12 @@ fun MemorialSheet(
     var startYear by remember(initial) { mutableStateOf(initial?.startYear ?: thisYear) }
     var content by remember(initial) {
         mutableStateOf(initial?.content ?: defaultContent)
+    }
+
+    // 日期一改就重查 —— 提示和"确定"按钮都跟着它走,不等按下去才拦
+    var duplicate by remember { mutableStateOf(false) }
+    LaunchedEffect(month, day) {
+        duplicate = onCheckExists(month, day)
     }
 
     Box(
@@ -111,19 +121,7 @@ fun MemorialSheet(
             }
 
             Spacer(Modifier.size(16.dp))
-            Text(
-                text = "日期",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.size(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                NumberStep("月", month, 1..12) { month = it }
-                Spacer(Modifier.size(10.dp))
-                NumberStep("日", day, 1..31) { day = it }
-            }
-
-            Spacer(Modifier.size(14.dp))
+            // 大日期在上:先选"从哪一年开始",再选月日
             Text(
                 text = "从哪一年开始算（设碑那年是第 0 年）",
                 style = MaterialTheme.typography.labelMedium,
@@ -131,12 +129,58 @@ fun MemorialSheet(
             )
             Spacer(Modifier.size(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                NumberStep("年", startYear, 1900..thisYear) { startYear = it }
-                Spacer(Modifier.size(10.dp))
+                NumberWheel(
+                    values = (thisYear downTo 1900).toList(),
+                    selected = startYear,
+                    onSelect = { startYear = it },
+                    modifier = Modifier.weight(1.4f),
+                )
+                Spacer(Modifier.size(16.dp))
                 Text(
                     text = "第${(thisYear - startYear).coerceAtLeast(0)}年",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.weight(0.6f))
+            }
+
+            Spacer(Modifier.size(14.dp))
+            Text(
+                text = "日期",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.size(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NumberWheel(
+                    values = (1..12).toList(),
+                    selected = month,
+                    onSelect = { month = it },
+                    modifier = Modifier.weight(1f),
+                )
+                NumberWheel(
+                    values = (1..31).toList(),
+                    selected = day,
+                    onSelect = { day = it },
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = weekdayOf(thisYear, month, day),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (duplicate) {
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = "${month}月${day}日已经有一条纪念了，去纪念碑谷编辑它",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
 
@@ -148,57 +192,26 @@ fun MemorialSheet(
                 TextButton(onClick = onDismiss) { Text("取消") }
                 TextButton(
                     onClick = { onConfirm(month, day, startYear, content.trim()) },
-                    enabled = content.isNotBlank(),
+                    enabled = content.isNotBlank() && !duplicate,
                 ) { Text("确定") }
             }
         }
     }
 }
 
-/** 一个数字 + 上下两个按钮。碑只有「月/日」和「起始年」,用它够了。 */
-@Composable
-private fun NumberStep(
-    label: String,
-    value: Int,
-    range: IntRange,
-    onChange: (Int) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "−",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { if (value > range.first) onChange(value - 1) }
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = value.toString(),
-                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text(
-            text = "+",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { if (value < range.last) onChange(value + 1) }
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-    }
-}
+/** 那一天是周几。日期不存在(比如 2月30日)时返回空串。 */
+private fun weekdayOf(year: Int, month: Int, day: Int): String =
+    runCatching {
+        WEEKDAY_CN[LocalDate.of(year, month, day).dayOfWeek] ?: ""
+    }.getOrElse { "" }
+
+private val WEEKDAY_CN = mapOf(
+    DayOfWeek.MONDAY to "周一",
+    DayOfWeek.TUESDAY to "周二",
+    DayOfWeek.WEDNESDAY to "周三",
+    DayOfWeek.THURSDAY to "周四",
+    DayOfWeek.FRIDAY to "周五",
+    DayOfWeek.SATURDAY to "周六",
+    DayOfWeek.SUNDAY to "周日",
+)
+

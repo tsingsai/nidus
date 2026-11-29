@@ -325,8 +325,11 @@ class MainActivity : FragmentActivity() {
 
                         ViewMode.MEMORIAL -> MemorialScreen(
                             onExit = { mode = ViewMode.DAY },
-                            // 碑的搜索(第四种范围)还没做,先把入口留着
-                            onOpenSearch = { },
+                            onOpenSearch = {
+                                modeBeforeSearch = mode
+                                searchScope = SearchScope.MEMORIAL
+                                mode = ViewMode.SEARCH
+                            },
                         )
                     }
                     }

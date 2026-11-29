@@ -80,7 +80,8 @@ class NoteRepository(context: Context) {
         val notes = when (scope) {
             SearchScope.ACTIVE -> dao.allNotes()
             SearchScope.TRASH -> dao.allTrashNotes()
-            SearchScope.TODO -> emptyList()
+            // 待办和纪念各走各的仓库,这里只处理记事
+            SearchScope.TODO, SearchScope.MEMORIAL -> emptyList()
         }
         val editsByNote = dao.allEdits().groupBy { it.ownerId }
 
@@ -89,7 +90,7 @@ class NoteRepository(context: Context) {
             val noteTime = when (scope) {
                 SearchScope.ACTIVE -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.createdAt), zone)
                 SearchScope.TRASH -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.deletedAt), zone)
-                SearchScope.TODO -> LocalDateTime.now()
+                SearchScope.TODO, SearchScope.MEMORIAL -> LocalDateTime.now()
             }
             val note = entity.toNote()
 
