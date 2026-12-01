@@ -16,28 +16,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
-import com.nidus.app.data.Backup
-import com.nidus.app.data.NidusDatabase
-import com.nidus.app.data.SeedData
-import com.nidus.app.ui.AppLockScreen
-import com.nidus.app.ui.DayScreen
-import com.nidus.app.ui.MemorialScreen
-import com.nidus.app.ui.MonthScreen
-import com.nidus.app.ui.SearchScreen
-import com.nidus.app.ui.TimeGroup
-import com.nidus.app.ui.TodoScreen
-import com.nidus.app.ui.TrashScreen
-import com.nidus.app.ui.YearScreen
-import com.nidus.app.ui.model.SearchHit
-import com.nidus.app.ui.model.SearchScope
-import com.nidus.app.ui.canUseBiometric
-import com.nidus.app.ui.promptBiometric
-import com.nidus.app.ui.theme.NidusTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+import com.nidus.app.ui.lock.AppLockScreen
+import com.nidus.app.data.backup.Backup
+import com.nidus.app.ui.day.DayScreen
+import com.nidus.app.ui.memorial.MemorialScreen
+import com.nidus.app.ui.day.MonthScreen
+import com.nidus.app.data.db.NidusDatabase
+import com.nidus.app.ui.theme.NidusTheme
+import com.nidus.app.ui.model.SearchHit
+import com.nidus.app.ui.model.SearchScope
+import com.nidus.app.ui.search.SearchScreen
+import com.nidus.app.data.seed.SeedData
+import com.nidus.app.ui.common.TimeGroup
+import com.nidus.app.ui.todo.TodoScreen
+import com.nidus.app.ui.trash.TrashScreen
+import com.nidus.app.ui.day.YearScreen
+import com.nidus.app.ui.common.canUseBiometric
+import com.nidus.app.ui.common.promptBiometric
 
 /** 当前看到的是哪一层。日 → 月 → 年,一层比一层粗;回收站是单独的一页。 */
 private enum class ViewMode { DAY, MONTH, YEAR, TRASH, SEARCH, TODO, MEMORIAL }
