@@ -97,7 +97,7 @@ fun Bubble(
             }
             .alpha(if (dimmed) 0.32f else 1f)
             .onGloballyPositioned { coordinates.value = it }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(BubbleMetrics.Corner))
             .background(background)
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -127,7 +127,7 @@ fun Bubble(
                     },
                 )
             }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = BubbleMetrics.PadH, vertical = BubbleMetrics.PadV),
     ) {
         // 0~90 度看背面;超过 90 度翻到正面,内容自身再转 180 度,避免镜像
         if (rotation <= 90f) {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,13 +21,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -44,28 +46,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nidus.app.data.MemorialRepository
 import com.nidus.app.data.NoteRepository
+import com.nidus.app.data.TodoRepository
+import com.nidus.app.ui.model.Memorial
 import com.nidus.app.ui.model.Note
+import com.nidus.app.ui.model.NoteEdit
+import com.nidus.app.ui.model.Todo
 import com.nidus.app.ui.model.TrashItem
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.time.YearMonth
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
+private val DELETED_AT: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm:ss")
+
+/** 回收站里装哪一类。顺序就是按钮的顺序:碑 / 待 / 札。 */
+private enum class TrashKind(val label: String) {
+    MEMORIAL("碑"),
+    TODO("待"),
+    NOTE("札"),
+}
+
+/** 回收站里的一条。三种东西混在一起,靠 [kind] 决定用哪个气泡。 */
+private data class TrashEntry(
+    val id: String,
+    val kind: TrashKind,
+    val deletedAt: LocalDateTime,
+    val content: String,
+    val note: Note? = null,
+    val todo: Todo? = null,
+    val memorial: Memorial? = null,
+)
+
 /**
- * 回收站。
+ * 回收站。**装三种东西:札(记事)、待(待办)、碑(纪念)。**
  *
- * 气泡和日视图**用同一个 [NoteBubble]**,区别只有:
- *   - 气泡外面多一行删除时间(粗细按分段粒度变化)
- *   - 正面多「恢复」「彻底删除」
- *   - 圆环里只有「复制」可用
+ * 顶上一排是**类型筛选**(不是原来的年月日时)—— 用户说回收站不会留很久,
+ * 按种类找比按时间找有用。「全部」那一档按删除时间倒序,就是"按时间看"。
  */
 @Composable
 fun TrashScreen(
@@ -74,19 +100,66 @@ fun TrashScreen(
     onOpenSearch: () -> Unit,
 ) {
     val context = LocalContext.current
-    val repository = remember { NoteRepository(context) }
-    val items by remember { repository.observeTrash() }.collectAsState(initial = emptyList())
+    val noteRepository = remember { NoteRepository(context) }
+    val todoRepository = remember { TodoRepository(context) }
+    val memorialRepository = remember { MemorialRepository(context) }
     val scope = rememberCoroutineScope()
 
-    var group by remember { mutableStateOf(TimeGroup.HOUR) }
-    // 分段一变就换一个新的列表状态,它天然从顶部开始。
-    // 用 scrollToItem 回顶部会先按旧位置画一帧再跳 —— 看起来就是闪一下。
-    val listState = remember(group) { LazyListState() }
-    val flippedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
-    val expandedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
+    val notes by remember { noteRepository.observeTrash() }.collectAsState(initial = emptyList())
+    val todos by remember { todoRepository.observeTrash() }.collectAsState(initial = emptyList())
+    val memorials by remember { memorialRepository.observeTrash() }
+        .collectAsState(initial = emptyList())
 
-    // ---- 圆环 ----
-    var ringNoteId by remember { mutableStateOf<String?>(null) }
+    // 默认看「札」—— 回收站里最多的就是记事
+    var kindFilter by remember { mutableStateOf(TrashKind.NOTE) }
+
+    val entries: List<TrashEntry> = remember(notes, todos, memorials) {
+        buildList {
+            notes.forEach {
+                add(
+                    TrashEntry(
+                        id = it.id,
+                        kind = TrashKind.NOTE,
+                        deletedAt = it.deletedAt,
+                        content = it.content,
+                        note = it.toNote(),
+                    )
+                )
+            }
+            todos.forEach {
+                add(
+                    TrashEntry(
+                        id = it.id,
+                        kind = TrashKind.TODO,
+                        deletedAt = it.deletedAt ?: it.createdAt,
+                        content = it.text,
+                        todo = it,
+                    )
+                )
+            }
+            memorials.forEach {
+                add(
+                    TrashEntry(
+                        id = it.id,
+                        kind = TrashKind.MEMORIAL,
+                        deletedAt = it.deletedAt ?: it.createdAt,
+                        content = it.content,
+                        memorial = it,
+                    )
+                )
+            }
+        }.sortedByDescending { it.deletedAt }
+    }
+
+    val visible = remember(entries, kindFilter) {
+        entries.filter { it.kind == kindFilter }
+    }
+
+    val listState = rememberLazyListState()
+    val flippedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    // 圆环:回收站里只有「复制」能用
+    var ringId by remember { mutableStateOf<String?>(null) }
     var ringCenter by remember { mutableStateOf(Offset.Zero) }
     var ringSector by remember { mutableStateOf<RingSector?>(null) }
     var ringUpgraded by remember { mutableStateOf(false) }
@@ -96,94 +169,129 @@ fun TrashScreen(
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
     val vibrator = remember { context.getSystemService(Vibrator::class.java) }
 
-    // ---- 编辑记录 ----
-    var historyNoteId by remember { mutableStateOf<String?>(null) }
-    val historyEdits by remember(historyNoteId) {
-        val id = historyNoteId
-        if (id == null) flowOf(emptyList()) else repository.observeEdits(id)
-    }.collectAsState(initial = emptyList())
-
-    // ---- 确认框 ----
-    var restoreTarget by remember { mutableStateOf<TrashItem?>(null) }
-    var purgeTarget by remember { mutableStateOf<TrashItem?>(null) }
+    var restoreTarget by remember { mutableStateOf<TrashEntry?>(null) }
+    var purgeTarget by remember { mutableStateOf<TrashEntry?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
 
+    // 滑入 / 滑出。参数和待办页一样(340ms),但**从左边进来** ——
+    // 待办从右边来,回收站从左边来,方向本身就是暗示。
+    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    var shown by remember { mutableStateOf(false) }
+    val offsetX by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (shown) 0.dp else -screenWidth,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 340),
+        label = "trash-slide",
+    )
+    fun close() {
+        if (!shown) return
+        shown = false
+        scope.launch {
+            delay(340)
+            onExit()
+        }
+    }
+    LaunchedEffect(Unit) { shown = true }
+
+    // 背面长按 → 这一条的编辑记录。三种各有各的来源。
+    var historyEntry by remember { mutableStateOf<TrashEntry?>(null) }
+    val historyEdits by remember(historyEntry) {
+        val target = historyEntry
+        when (target?.kind) {
+            null -> kotlinx.coroutines.flow.flowOf(emptyList())
+            TrashKind.NOTE -> noteRepository.observeEdits(target.id)
+            TrashKind.TODO -> todoRepository.observeVersions(target.id)
+            TrashKind.MEMORIAL -> memorialRepository.observeVersions(target.id)
+                .map { list -> list.map { it.toNoteEditFor(target.memorial) } }
+        }
+    }.collectAsState(initial = emptyList())
+
     fun closeRing() {
-        ringNoteId = null
+        ringId = null
         ringSector = null
         ringUpgraded = false
     }
 
     fun flipAll() {
         flippedIds.value = if (flippedIds.value.isEmpty()) {
-            items.map { it.id }.toSet()
+            visible.map { it.id }.toSet()
         } else {
             emptySet()
         }
     }
 
     fun commitRing() {
-        val id = ringNoteId
+        val id = ringId
         val sector = ringSector
         val upgraded = ringUpgraded
         closeRing()
         if (id == null || sector == null) return
-        // 回收站里只有「复制」可用:导出、编辑、删除都是灰的
-        if (sector == RingSector.LEFT && !upgraded) {
-            val target = items.firstOrNull { it.id == id } ?: return
-            clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
+        val target = visible.firstOrNull { it.id == id } ?: return
+        when (sector) {
+            RingSector.COPY -> if (!upgraded) {
+                clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
+            }
+            // 回收站里:编辑位 = 恢复,删除位 = 彻底删除
+            RingSector.EDIT -> restoreTarget = target
+            RingSector.DELETE -> purgeTarget = target
+            RingSector.COUNTDOWN, RingSector.TODO -> Unit
         }
     }
 
-    val sections = remember(items, group) {
-        when (group) {
-            TimeGroup.HOUR -> listOf(null to items)
-            else -> items
-                .groupBy { group.keyOf(it.deletedAt) }
-                .map { (_, list) -> group.headerOf(list.first().deletedAt) to list }
-        }
+    LaunchedEffect(kindFilter) {
+        listState.scrollToItem(0)
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .offset(x = offsetX)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                // 这一页没有 Scaffold,状态栏和导航栏的让位要自己补
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // 顶部:标题 + 分段选择 + 清空
+            // 页头:标题 + 类型筛选 + 清空
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .heightIn(min = PageMetrics.HeaderMin)
+                    .padding(horizontal = PageMetrics.HeaderH, vertical = PageMetrics.HeaderV),
             ) {
                 Text(
                     text = "回收站",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
-                TimeGroupSelector(
-                    selected = group,
-                    onSelect = { group = it },
+                KindFilter(
+                    selected = kindFilter,
+                    onSelect = { kindFilter = it },
                     modifier = Modifier.align(Alignment.Center),
                 )
-                if (items.isNotEmpty()) {
-                    TextButton(
-                        onClick = { confirmClearAll = true },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    ) {
-                        Text("清空全部", color = MaterialTheme.colorScheme.error)
-                    }
-                }
+                // 和日视图那个「碑」同一种小方块,不用 TextButton ——
+                // TextButton 自带 40dp 最小高和内边距,会把页头撑得比别的页高
+                Text(
+                    text = "清空",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (visible.isEmpty()) {
+                        Color.Transparent
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = visible.isNotEmpty()) { confirmClearAll = true }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (items.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
+            if (visible.isEmpty()) {
+                // 空的时候也占着列表的位置,只是里面没东西 ——
+                // 三个标签来回切时页面不会整块跳动
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         text = "回收站是空的",
                         style = MaterialTheme.typography.bodyMedium,
@@ -195,102 +303,109 @@ fun TrashScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 20.dp,
-                        top = 10.dp,
-                        end = 20.dp,
-                        bottom = 96.dp,
+                        start = PageMetrics.ListH,
+                        top = PageMetrics.ListTop,
+                        end = PageMetrics.ListH,
+                        bottom = PageMetrics.ListBottom,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(PageMetrics.ItemGap),
                 ) {
-                    sections.forEach { section ->
-                        val header = section.first
-                        if (header != null) {
-                            item(key = "header-$header") {
-                                Text(
-                                    text = header,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 8.dp),
-                                )
-                            }
-                        }
-                        items(items = section.second, key = { it.id }) { item ->
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = group.lineOf(item.deletedAt, "删除"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(bottom = 5.dp),
-                                )
-                                NoteBubble(
-                                    note = item.toNote(),
-                                    flipped = flippedIds.value.contains(item.id),
-                                    highlighted = false,
-                                    dimmed = ringNoteId != null && ringNoteId != item.id,
-                                    onToggle = {
-                                        if (ringNoteId == null) {
-                                            flippedIds.value =
-                                                if (flippedIds.value.contains(item.id)) {
-                                                    flippedIds.value - item.id
-                                                } else {
-                                                    flippedIds.value + item.id
-                                                }
-                                        } else {
-                                            closeRing()
-                                        }
-                                    },
-                                    onRingStart = { position ->
-                                        ringNoteId = item.id
-                                        ringCenter = position
-                                        ringSector = null
-                                        ringUpgraded = false
-                                    },
-                                    onRingMove = { position ->
-                                        if (ringNoteId == item.id) {
-                                            val next = sectorAt(position, ringCenter, innerPx, outerPx)
-                                            if (next != ringSector) {
-                                                ringSector = next
-                                                if (next != RingSector.LEFT && next != RingSector.RIGHT) {
-                                                    ringUpgraded = false
+                    items(items = visible, key = { it.id }) { entry ->
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "${entry.deletedAt.format(DELETED_AT)} 删除",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.size(4.dp))
+                            when (entry.kind) {
+                                TrashKind.NOTE -> entry.note?.let { note ->
+                                    NoteBubble(
+                                        note = note,
+                                        flipped = flippedIds.value.contains(entry.id),
+                                        highlighted = ringId == entry.id,
+                                        dimmed = ringId != null && ringId != entry.id,
+                                        onToggle = { toggleFlip(entry.id, flippedIds) },
+                                        onRingStart = { p ->
+                                            ringId = entry.id
+                                            ringCenter = p
+                                            ringSector = null
+                                            ringUpgraded = false
+                                        },
+                                        onRingMove = { p ->
+                                            if (ringId == entry.id) {
+                                                val next = sectorAt(p, ringCenter, innerPx, outerPx)
+                                                if (next != ringSector) {
+                                                    ringSector = next
+                                                    if (next != RingSector.COPY) ringUpgraded = false
                                                 }
                                             }
-                                        }
-                                    },
-                                    onRingEnd = { commitRing() },
-                                    onRingCancel = { closeRing() },
-                                    onLongPressBack = {
-                                        if (ringNoteId == null) historyNoteId = item.id
-                                    },
-                                    expanded = expandedIds.value.contains(item.id),
-                                    onToggleExpand = {
-                                        expandedIds.value =
-                                            if (expandedIds.value.contains(item.id)) {
-                                                expandedIds.value - item.id
-                                            } else {
-                                                expandedIds.value + item.id
+                                        },
+                                        onRingEnd = { commitRing() },
+                                        onRingCancel = { closeRing() },
+                                        onLongPressBack = { if (ringId == null) historyEntry = entry },
+                                        expanded = true,
+                                        onToggleExpand = { },
+                                    )
+                                }
+
+                                TrashKind.TODO -> entry.todo?.let { todo ->
+                                    TodoBubble(
+                                        todo = todo,
+                                        flipped = flippedIds.value.contains(entry.id),
+                                        highlighted = ringId == entry.id,
+                                        dimmed = ringId != null && ringId != entry.id,
+                                        onToggleFlip = { toggleFlip(entry.id, flippedIds) },
+                                        onLongPressBack = { if (ringId == null) historyEntry = entry },
+                                        onRingStart = { p ->
+                                            ringId = entry.id
+                                            ringCenter = p
+                                            ringSector = null
+                                            ringUpgraded = false
+                                        },
+                                        onRingMove = { p ->
+                                            if (ringId == entry.id) {
+                                                val next = sectorAt(p, ringCenter, innerPx, outerPx)
+                                                if (next != ringSector) {
+                                                    ringSector = next
+                                                    if (next != RingSector.COPY) ringUpgraded = false
+                                                }
                                             }
-                                    },
-                                    frontActions = {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            // 靠左放:贴右边容易在单手操作时误触
-                                            horizontalArrangement = Arrangement.Start,
-                                        ) {
-                                            TextButton(
-                                                onClick = { restoreTarget = item },
-                                            ) { Text("恢复") }
-                                            TextButton(onClick = { purgeTarget = item }) {
-                                                Text(
-                                                    text = "彻底删除",
-                                                    color = MaterialTheme.colorScheme.error,
-                                                )
+                                        },
+                                        onRingEnd = { commitRing() },
+                                        onRingCancel = { closeRing() },
+                                    )
+                                }
+
+                                TrashKind.MEMORIAL -> entry.memorial?.let { memorial ->
+                                    MemorialBubble(
+                                        memorial = memorial,
+                                        thisYear = LocalDateTime.now().year,
+                                        showDateOnFront = true,
+                                        flipped = flippedIds.value.contains(entry.id),
+                                        highlighted = ringId == entry.id,
+                                        dimmed = ringId != null && ringId != entry.id,
+                                        onToggleFlip = { toggleFlip(entry.id, flippedIds) },
+                                        onLongPressBack = { if (ringId == null) historyEntry = entry },
+                                        onRingStart = { p ->
+                                            ringId = entry.id
+                                            ringCenter = p
+                                            ringSector = null
+                                            ringUpgraded = false
+                                        },
+                                        onRingMove = { p ->
+                                            if (ringId == entry.id) {
+                                                val next = sectorAt(p, ringCenter, innerPx, outerPx)
+                                                if (next != ringSector) {
+                                                    ringSector = next
+                                                    if (next != RingSector.COPY) ringUpgraded = false
+                                                }
                                             }
-                                        }
-                                    },
-                                )
+                                        },
+                                        onRingEnd = { commitRing() },
+                                        onRingCancel = { closeRing() },
+                                    )
+                                }
                             }
                         }
                     }
@@ -298,27 +413,22 @@ fun TrashScreen(
             }
         }
 
-        // 底部两个圆按钮:退出 / 今
         BottomCircleButton(
             text = "退出",
             fontSize = 14.sp,
-            dimmed = ringNoteId != null,
-            onClick = { if (ringNoteId == null) onExit() },
-            searchable = true,
-            onOpenSearch = { if (ringNoteId == null) onOpenSearch() },
-            vibrate = {
-                vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))
-            },
+            dimmed = ringId != null,
+            onClick = { if (ringId == null) close() },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(16.dp),
+                .padding(BOTTOM_BUTTON_MARGIN),
         )
+
         BottomCircleButton(
             text = "今",
-            fontSize = 16.sp,
-            dimmed = ringNoteId != null,
-            onClick = { if (ringNoteId == null) onJumpToToday() },
+            fontSize = 18.sp,
+            dimmed = ringId != null,
+            onClick = { if (ringId == null) onJumpToToday() },
             onLongPress = {
                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
                 flipAll()
@@ -326,11 +436,10 @@ fun TrashScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(16.dp),
+                .padding(BOTTOM_BUTTON_MARGIN),
         )
 
-        // 圆环
-        if (ringNoteId != null) {
+        if (ringId != null) {
             NoteRingMenu(
                 center = ringCenter,
                 selected = ringSector,
@@ -338,94 +447,183 @@ fun TrashScreen(
                 enabled = RingEnabled(
                     copy = true,
                     export = false,
-                    edit = false,
-                    delete = false,
+                    // 这两格换了名字:恢复 / 彻底删除。不放在气泡外面。
+                    edit = true,
+                    delete = true,
+                    editLabel = "恢复",
+                    deleteLabel = "彻底删除",
                 ),
             )
         }
 
-        // 编辑记录
-        if (historyNoteId != null) {
+        restoreTarget?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { restoreTarget = null },
+                title = { Text("恢复这一条？") },
+                text = { Text("它会回到原来的位置。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            restoreTarget = null
+                            scope.launch {
+                                restore(entry, noteRepository, todoRepository, memorialRepository)
+                                Toast.makeText(context, "已恢复", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    ) { Text("恢复") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { restoreTarget = null }) { Text("取消") }
+                },
+            )
+        }
+
+        purgeTarget?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { purgeTarget = null },
+                title = { Text("彻底删除？") },
+                text = { Text("删掉就找不回来了。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            purgeTarget = null
+                            scope.launch {
+                                purge(entry, noteRepository, todoRepository, memorialRepository)
+                                Toast.makeText(context, "已彻底删除", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { purgeTarget = null }) { Text("取消") }
+                },
+            )
+        }
+
+        historyEntry?.let { entry ->
             NoteEditHistoryDialog(
                 edits = historyEdits,
-                onDismiss = { historyNoteId = null },
+                onDismiss = { historyEntry = null },
+                subtitle = when (entry.kind) {
+                    TrashKind.NOTE -> null
+                    TrashKind.TODO -> "待办 · ${entry.content.take(12)}"
+                    TrashKind.MEMORIAL -> entry.memorial?.let {
+                        "纪念 ${it.startYear}年${it.month}月${it.day}日"
+                    }
+                },
+            )
+        }
+
+        if (confirmClearAll) {
+            AlertDialog(
+                onDismissRequest = { confirmClearAll = false },
+                title = { Text("清空回收站？") },
+                text = { Text("这里一共有 ${visible.size} 条，删掉就找不回来了。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmClearAll = false
+                            scope.launch {
+                                noteRepository.purgeAllTrash()
+                                todoRepository.purgeAllTrash()
+                                memorialRepository.purgeAllTrash()
+                                Toast.makeText(context, "已清空", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    ) { Text("全部删除", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClearAll = false }) { Text("取消") }
+                },
             )
         }
     }
+}
 
-    // 恢复一条:也要确认 —— 手一滑就把记事放回去了,很难再找到它
-    restoreTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { restoreTarget = null },
-            title = { Text("恢复这条记事？") },
-            text = { Text("它会回到原来的日期。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val id = target.id
-                    restoreTarget = null
-                    scope.launch {
-                        repository.restore(id)
-                        Toast.makeText(context, "已恢复", Toast.LENGTH_SHORT).show()
-                    }
-                }) {
-                    Text("恢复")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { restoreTarget = null }) { Text("取消") }
-            },
-        )
-    }
-
-    // 彻底删除一条
-    purgeTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { purgeTarget = null },
-            title = { Text("彻底删除？") },
-            text = { Text("这条记事的正文和全部修改记录都会被清除，无法撤销。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val id = target.id
-                    purgeTarget = null
-                    scope.launch {
-                        repository.purge(id)
-                        Toast.makeText(context, "已彻底删除", Toast.LENGTH_SHORT).show()
-                    }
-                }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { purgeTarget = null }) { Text("取消") }
-            },
-        )
-    }
-
-    // 清空
-    if (confirmClearAll) {
-        AlertDialog(
-            onDismissRequest = { confirmClearAll = false },
-            title = { Text("清空回收站？") },
-            text = { Text("将永久删除 ${items.size} 条记事，无法撤销。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val count = items.size
-                    confirmClearAll = false
-                    scope.launch {
-                        repository.purgeAllTrash()
-                        Toast.makeText(context, "已清空 $count 条", Toast.LENGTH_SHORT).show()
-                    }
-                }) {
-                    Text("全部删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearAll = false }) { Text("取消") }
-            },
-        )
+/** 恢复:按类型走各自的仓库。 */
+private suspend fun restore(
+    entry: TrashEntry,
+    notes: NoteRepository,
+    todos: TodoRepository,
+    memorials: MemorialRepository,
+) {
+    when (entry.kind) {
+        TrashKind.NOTE -> notes.restore(entry.id)
+        TrashKind.TODO -> todos.restore(entry.id)
+        TrashKind.MEMORIAL -> memorials.restore(entry.id)
     }
 }
 
+/** 彻底删除:按类型走各自的仓库。 */
+private suspend fun purge(
+    entry: TrashEntry,
+    notes: NoteRepository,
+    todos: TodoRepository,
+    memorials: MemorialRepository,
+) {
+    when (entry.kind) {
+        TrashKind.NOTE -> notes.purge(entry.id)
+        TrashKind.TODO -> todos.purge(entry.id)
+        TrashKind.MEMORIAL -> memorials.purge(entry.id)
+    }
+}
+
+private fun toggleFlip(id: String, flippedIds: androidx.compose.runtime.MutableState<Set<String>>) {
+    flippedIds.value = if (flippedIds.value.contains(id)) {
+        flippedIds.value - id
+    } else {
+        flippedIds.value + id
+    }
+}
+
+/** 回收站里圆环只认「复制」,起手都是同一个动作。 */
+
+/** 顶上那一排类型筛选:碑 / 待 / 札(默认札)。 */
+@Composable
+private fun KindFilter(
+    selected: TrashKind,
+    onSelect: (TrashKind) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val outline = MaterialTheme.colorScheme.outline
+    val options: List<TrashKind> = TrashKind.entries
+
+    Row(
+        modifier = modifier
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, outline, RoundedCornerShape(8.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEachIndexed { index, value ->
+            if (index > 0) {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(outline)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (value == selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        }
+                    )
+                    .clickable { onSelect(value) }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = value.label, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+/** TrashItem → Note(气泡要 Note 的形状)。 */
 private fun TrashItem.toNote(): Note = Note(
     id = id,
     createdAt = createdAt,
@@ -433,3 +631,18 @@ private fun TrashItem.toNote(): Note = Note(
     editCount = editCount,
     content = content,
 )
+
+/** 纪念的版本记录 → 编辑记录用的那种形状。 */
+private fun com.nidus.app.data.EditEntity.toNoteEditFor(memorial: Memorial?): NoteEdit {
+    val zone = java.time.ZoneId.systemDefault()
+    val saved = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(savedAt), zone)
+    return NoteEdit(
+        id = id,
+        startedAt = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(startedAt), zone),
+        savedAt = saved,
+        content = content,
+        ruleLabel = memorial?.let {
+            "改于 ${(saved.year - it.startYear).coerceAtLeast(0)} 周年"
+        },
+    )
+}

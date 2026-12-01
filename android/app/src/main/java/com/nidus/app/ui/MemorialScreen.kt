@@ -1,4 +1,4 @@
-package com.nidus.app.ui
+﻿package com.nidus.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -90,23 +91,11 @@ fun MemorialScreen(
     val listState = rememberLazyListState()
     val thisYear = remember { LocalDate.now().year }
 
-    // 滑入 / 滑出
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    var shown by remember { mutableStateOf(false) }
-    val offsetX by animateDpAsState(
-        targetValue = if (shown) 0.dp else screenWidth,
-        animationSpec = tween(durationMillis = 340),
-        label = "memorial-slide",
-    )
+    // 这里**不做滑入动画** —— 从日视图、月视图进来都要先验证指纹,
+    // 动画一开始就会被系统弹窗打断,看起来像卡了一下。干脆直接出现。
     fun close() {
-        if (!shown) return
-        shown = false
-        scope.launch {
-            delay(340)
-            onExit()
-        }
+        onExit()
     }
-    LaunchedEffect(Unit) { shown = true }
 
     // 一天 = 一个气泡。所以先把同一 (月, 日) 的聚到一组。
     // 放在前面:下面的"整体翻面"要先知道有哪些天。
@@ -192,7 +181,7 @@ fun MemorialScreen(
     var sheetTopPx by remember { mutableStateOf(0f) }
 
     LaunchedEffect(ringSector, ringId) {
-        if (ringSector == RingSector.LEFT || ringSector == RingSector.RIGHT) {
+        if (ringSector == RingSector.COPY) {
             delay(500)
             if (!ringUpgraded) {
                 vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))
@@ -217,22 +206,21 @@ fun MemorialScreen(
         if (id == null || sector == null) return
         val target = memorials.firstOrNull { it.id == id } ?: return
         when (sector) {
-            RingSector.LEFT -> if (!upgraded) {
+            RingSector.COPY -> if (!upgraded) {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
             }
-            RingSector.RIGHT -> if (upgraded) {
-                purgeTarget = target
-            } else {
+            RingSector.EDIT -> {
+                // 过了一年编辑窗口的也能打开,只是保存会被拦住
                 sheetSeed = target
             }
-            RingSector.UP, RingSector.DOWN -> Unit
+            RingSector.DELETE -> purgeTarget = target
+            RingSector.COUNTDOWN, RingSector.TODO -> Unit
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .offset(x = offsetX)
             .pointerInput(creating, sheetSeed) {
                 if (creating || sheetSeed != null) return@pointerInput
                 var total = 0f
@@ -256,7 +244,8 @@ fun MemorialScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .heightIn(min = PageMetrics.HeaderMin)
+                    .padding(horizontal = PageMetrics.HeaderH, vertical = PageMetrics.HeaderV),
             ) {
                 Text(
                     text = "纪念碑谷",
@@ -290,12 +279,12 @@ fun MemorialScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 20.dp,
-                        top = 10.dp,
-                        end = 20.dp,
-                        bottom = 96.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                            start = PageMetrics.ListH,
+                            top = PageMetrics.ListTop,
+                            end = PageMetrics.ListH,
+                            bottom = PageMetrics.ListBottom,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(PageMetrics.ItemGap),
                 ) {
                     sections.forEach { section ->
                         val header = section.first
@@ -318,7 +307,7 @@ fun MemorialScreen(
                             // 组内间距(6dp)比天与天之间(12dp)小,视觉上成一组。
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(PageMetrics.GroupGap),
                             ) {
                                 day.items.forEach { memorial ->
                                     MemorialBubble(
@@ -351,7 +340,7 @@ fun MemorialScreen(
                                                 val next = sectorAt(position, ringCenter, innerPx, outerPx)
                                                 if (next != ringSector) {
                                                     ringSector = next
-                                                    if (next != RingSector.LEFT && next != RingSector.RIGHT) {
+                                                    if (next != RingSector.COPY && next != RingSector.EDIT) {
                                                         ringUpgraded = false
                                                     }
                                                 }
@@ -446,8 +435,8 @@ fun MemorialScreen(
                             val id = target.id
                             purgeTarget = null
                             scope.launch {
-                                repository.purge(id)
-                                Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
+                                repository.moveToTrash(id)
+                                Toast.makeText(context, "已移入回收站", Toast.LENGTH_SHORT).show()
                             }
                         },
                     ) { Text("删除", color = MaterialTheme.colorScheme.error) }

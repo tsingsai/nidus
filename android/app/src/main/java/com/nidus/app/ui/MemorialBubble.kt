@@ -57,6 +57,8 @@ fun MemorialBubble(
     onRingMove: (Offset) -> Unit,
     onRingEnd: () -> Unit,
     onRingCancel: () -> Unit,
+    /** 正面下方的额外按钮(回收站用它放「恢复」「彻底删除」)。 */
+    frontActions: (@Composable () -> Unit)? = null,
 ) {
     Bubble(
         flipped = flipped,
@@ -79,7 +81,7 @@ fun MemorialBubble(
             }
         },
         back = { MemorialBack(memorial) },
-        front = { MemorialFront(memorial, thisYear, showDateOnFront) },
+        front = { MemorialFront(memorial, thisYear, showDateOnFront, frontActions) },
     )
 }
 
@@ -118,7 +120,7 @@ private fun MemorialBack(memorial: Memorial) {
         )
 
         // 车位二:改过几次(含创建那一版)
-        Spacer(Modifier.size(10.dp))
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
         Box(Modifier.width(editSlot)) {
             Text("×${memorial.versions}", style = labelStyle, color = muted)
         }
@@ -129,14 +131,19 @@ private fun MemorialBack(memorial: Memorial) {
         Box(Modifier.width(charSlot), contentAlignment = Alignment.CenterEnd) {
             Text(memorial.content.length.toString(), style = labelStyle, color = muted)
         }
-        Spacer(Modifier.size(8.dp))
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
 
         MaskBlocks()
     }
 }
 
 @Composable
-private fun MemorialFront(memorial: Memorial, thisYear: Int, showDate: Boolean) {
+private fun MemorialFront(
+    memorial: Memorial,
+    thisYear: Int,
+    showDate: Boolean,
+    actions: (@Composable () -> Unit)? = null,
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var expanded by remember(memorial.id) { mutableStateOf(false) }
     var hasOverflow by remember(memorial.id) { mutableStateOf(false) }
@@ -150,7 +157,7 @@ private fun MemorialFront(memorial: Memorial, thisYear: Int, showDate: Boolean) 
             ),
             color = muted,
         )
-        Spacer(Modifier.size(6.dp))
+        Spacer(Modifier.size(BubbleMetrics.MetaGap))
         Text(
             text = memorial.content,
             style = MaterialTheme.typography.bodyLarge,
@@ -176,6 +183,10 @@ private fun MemorialFront(memorial: Memorial, thisYear: Int, showDate: Boolean) 
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+        }
+        if (actions != null) {
+            Spacer(Modifier.size(2.dp))
+            actions()
         }
     }
 }

@@ -18,4 +18,7 @@ data class Todo(
     val createdAt: LocalDateTime,
     /** 一共几版(含创建那一版)。背面显示 ×N,只有一版时不显示。 */
     val versions: Int = 1,
+    /** 在回收站里时的删除时刻;还在列表里就是 null。 */
+    val deletedAt: LocalDateTime? = null,
 )
+

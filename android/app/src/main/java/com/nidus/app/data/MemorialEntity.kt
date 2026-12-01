@@ -30,6 +30,8 @@ data class MemorialEntity(
     /** 从哪一年开始算。建的那年是第 0 年,次年才是第 1 年。 */
     @ColumnInfo(name = "start_year") val startYear: Int,
     val content: String,
+    /** 0 = 还在;大于 0 = 在回收站,值就是删除时刻。 */
+    @ColumnInfo(name = "deleted_at") val deletedAt: Long = 0,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "saved_at") val savedAt: Long,
 )

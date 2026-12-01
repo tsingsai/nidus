@@ -1,4 +1,4 @@
-package com.nidus.app.ui
+﻿package com.nidus.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -391,25 +392,26 @@ fun DayScreen(
         if (noteId == null || sector == null) return
         val target = notes.firstOrNull { it.id == noteId } ?: return
         when (sector) {
-            // 右:一级「编辑」,停住升级为「删除」。历史视图不能编辑,只有停住能删
-            RingSector.RIGHT -> if (upgraded) {
+            // 编辑和删除各占一格 —— 删除不再藏在二级里
+            RingSector.EDIT -> {
+                // 已经有输入框开着(改旧记事或写新草稿)时不切换目标,免得同时出现两个编辑框
+                if (isToday && editingNoteId == null && !editing) startEdit(target)
+            }
+            RingSector.DELETE -> {
                 scope.launch {
                     repository.delete(noteId)
                     Toast.makeText(context, "已移入回收站", Toast.LENGTH_SHORT).show()
                 }
-            } else {
-                // 已经有输入框开着(改旧记事或写新草稿)时不切换目标,免得同时出现两个编辑框
-                if (isToday && editingNoteId == null && !editing) startEdit(target)
             }
-            // 左:一级「复制」,停住升级为「导出」——导出的是**全部记事**,不是这一条
-            RingSector.LEFT -> if (upgraded) {
+            // 「复制」停住会升级成「导出」—— 导出的是**全部记事**,不是这一条
+            RingSector.COPY -> if (upgraded) {
                 requestExport()
             } else {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.content))
             }
-            // 上扇区:把这条记事的那一天立成碑;下扇区:派生一件待办
-            RingSector.UP -> memorialSource = target
-            RingSector.DOWN -> todoSource = target
+            // 倒计时:把这条记事的那一天立成纪念;待办:派生一件待办
+            RingSector.COUNTDOWN -> memorialSource = target
+            RingSector.TODO -> todoSource = target
         }
     }
 
@@ -417,11 +419,10 @@ fun DayScreen(
     BackHandler(enabled = editing) { finishDraft(true) }
     BackHandler(enabled = editingNoteId != null) { commitEdit() }
 
-    // 停在左 / 右扇区够久 → 动作升级
+    // 停在「复制」够久 → 升级成「导出」。删除已经是一级动作,不用停了
     LaunchedEffect(ringSector, ringNoteId) {
         val sector = ringSector
-        val upgradable = sector == RingSector.LEFT || sector == RingSector.RIGHT
-        if (ringNoteId != null && upgradable) {
+        if (ringNoteId != null && sector == RingSector.COPY) {
             delay(500)
             ringUpgraded = true
             vibrator?.vibrate(
@@ -509,12 +510,12 @@ fun DayScreen(
                         .fillMaxSize()
                         .imePadding(),
                     contentPadding = PaddingValues(
-                        start = 20.dp,
-                        top = 10.dp,
-                        end = 20.dp,
-                        bottom = 96.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                            start = PageMetrics.ListH,
+                            top = PageMetrics.ListTop,
+                            end = PageMetrics.ListH,
+                            bottom = PageMetrics.ListBottom,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(PageMetrics.ItemGap),
                 ) {
                     items(items = notes, key = { it.id }) { note ->
                         if (note.id == editingNoteId) {
@@ -558,7 +559,7 @@ fun DayScreen(
                                         if (next != ringSector) {
                                             ringSector = next
                                             // 换了扇区就取消"停住升级"的状态,重新计时
-                                            if (next != RingSector.LEFT && next != RingSector.RIGHT) {
+                                            if (next != RingSector.COPY && next != RingSector.EDIT) {
                                                 ringUpgraded = false
                                             }
                                         }
@@ -773,7 +774,8 @@ private fun DayHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .heightIn(min = PageMetrics.HeaderMin)
+                    .padding(horizontal = PageMetrics.HeaderH, vertical = PageMetrics.HeaderV),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

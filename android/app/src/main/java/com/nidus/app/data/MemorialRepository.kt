@@ -183,6 +183,28 @@ class MemorialRepository(context: Context) {
         return hits.sortedByDescending { it.groupTime }
     }
 
+    /** 移入回收站(不是真删)。 */
+    suspend fun moveToTrash(id: String) {
+        dao.markDeleted(id, System.currentTimeMillis())
+    }
+
+    fun observeTrash(): Flow<List<Memorial>> =
+        dao.observeTrash().map { list ->
+            list.map { entity ->
+                entity.toMemorial(
+                    versions = dao.editCount(entity.id).coerceAtLeast(1),
+                    deletedAt = LocalDateTime.ofInstant(
+                        java.time.Instant.ofEpochMilli(entity.deletedAt),
+                        java.time.ZoneId.systemDefault(),
+                    ),
+                )
+            }
+        }
+
+    suspend fun restore(id: String) = dao.restoreFromTrash(id)
+
+    suspend fun purgeAllTrash() = dao.purgeAllTrashWithEdits()
+
     suspend fun purge(id: String) {
         dao.purge(id)
     }
@@ -191,7 +213,10 @@ class MemorialRepository(context: Context) {
         dao.observeEdits(memorialId)
 }
 
-private fun MemorialEntity.toMemorial(versions: Int = 1): Memorial = Memorial(
+private fun MemorialEntity.toMemorial(
+    versions: Int = 1,
+    deletedAt: LocalDateTime? = null,
+): Memorial = Memorial(
     id = id,
     month = month,
     day = day,
@@ -199,6 +224,7 @@ private fun MemorialEntity.toMemorial(versions: Int = 1): Memorial = Memorial(
     startYear = startYear,
     content = content,
     versions = versions,
+    deletedAt = deletedAt,
     createdAt = LocalDateTime.ofInstant(
         java.time.Instant.ofEpochMilli(createdAt),
         java.time.ZoneId.systemDefault(),

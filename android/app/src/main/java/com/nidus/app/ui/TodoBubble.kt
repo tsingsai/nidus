@@ -53,6 +53,8 @@ fun TodoBubble(
     onRingMove: (Offset) -> Unit,
     onRingEnd: () -> Unit,
     onRingCancel: () -> Unit,
+    /** 正面下方的额外按钮(回收站用它放「恢复」「彻底删除」)。 */
+    frontActions: (@Composable () -> Unit)? = null,
 ) {
     // 剩余时间要自己走 —— 背面的"3 小时 12 分 05 秒"如果只算一次,就永远是那个数
     val now by produceState(initialValue = LocalDateTime.now()) {
@@ -84,7 +86,7 @@ fun TodoBubble(
             }
         },
         back = { TodoBack(todo, now) },
-        front = { TodoFront(todo, now) },
+        front = { TodoFront(todo, now, frontActions) },
     )
 }
 
@@ -122,7 +124,7 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
         )
 
         // 车位二:×N —— 和记事背面同一个位置
-        Spacer(Modifier.size(10.dp))
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
         Box(Modifier.width(editSlot)) {
             if (todo.versions > 1) {
                 Text(
@@ -134,7 +136,7 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
         }
 
         // 车位三:已完成 —— 固定在 ×N 之后
-        Spacer(Modifier.size(10.dp))
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
         Box(Modifier.width(doneSlot)) {
             if (todo.done) {
                 Text(
@@ -155,7 +157,7 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
                 color = muted,
             )
         }
-        Spacer(Modifier.size(8.dp))
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
 
         // 车位五:三个灰方块
         MaskBlocks()
@@ -171,7 +173,11 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
 private fun dueLabel(due: LocalDateTime): String = due.format(DUE_DATE_TIME)
 
 @Composable
-private fun TodoFront(todo: Todo, now: LocalDateTime) {
+private fun TodoFront(
+    todo: Todo,
+    now: LocalDateTime,
+    actions: (@Composable () -> Unit)? = null,
+) {
     Column(Modifier.fillMaxWidth()) {
         // 和记事正面同构:一小行元信息 + 正文。
         // 这里只放"还剩多久",具体的年月日时分秒在背面 —— 两个都放会没有重点。
@@ -182,12 +188,16 @@ private fun TodoFront(todo: Todo, now: LocalDateTime) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.size(6.dp))
+            Spacer(Modifier.size(BubbleMetrics.MetaGap))
         }
         Text(
             text = todo.text,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        if (actions != null) {
+            Spacer(Modifier.size(2.dp))
+            actions()
+        }
     }
 }

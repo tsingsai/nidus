@@ -16,8 +16,36 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 abstract class MemorialDao {
 
-    @Query("SELECT * FROM memorial ORDER BY month ASC, day ASC")
+    @Query("SELECT * FROM memorial WHERE deleted_at = 0 ORDER BY month ASC, day ASC")
     abstract fun observeAll(): Flow<List<MemorialEntity>>
+
+    /** 回收站里的纪念,最近删的在前。 */
+    @Query("SELECT * FROM memorial WHERE deleted_at > 0 ORDER BY deleted_at DESC")
+    abstract fun observeTrash(): Flow<List<MemorialEntity>>
+
+    /** 移入回收站:只打标记。 */
+    @Query("UPDATE memorial SET deleted_at = :deletedAt WHERE id = :id")
+    abstract suspend fun markDeleted(id: String, deletedAt: Long)
+
+    /** 从回收站恢复。 */
+    @Query("UPDATE memorial SET deleted_at = 0 WHERE id = :id")
+    abstract suspend fun restoreFromTrash(id: String)
+
+    @Query("DELETE FROM memorial WHERE deleted_at > 0")
+    abstract suspend fun purgeAllTrash()
+
+    /** 清空回收站:先删版本再删本体。 */
+    @Transaction
+    open suspend fun purgeAllTrashWithEdits() {
+        deleteTrashEdits()
+        purgeAllTrash()
+    }
+
+    @Query(
+        "DELETE FROM edit WHERE owner_type = 'memorial' AND owner_id IN " +
+            "(SELECT id FROM memorial WHERE deleted_at > 0)"
+    )
+    abstract suspend fun deleteTrashEdits()
 
     @Query("SELECT * FROM memorial WHERE id = :id")
     abstract suspend fun byId(id: String): MemorialEntity?

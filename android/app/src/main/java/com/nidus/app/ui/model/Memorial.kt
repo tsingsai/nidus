@@ -21,6 +21,8 @@ data class Memorial(
     val versions: Int = 1,
     /** 创建时刻。同一天有多条时,按它从旧到新排。 */
     val createdAt: LocalDateTime = LocalDateTime.now(),
+    /** 在回收站里时的删除时刻;还在列表里就是 null。 */
+    val deletedAt: LocalDateTime? = null,
 ) {
     /** 到 [thisYear] 是第几周年。建的那年是第 0 年。 */
     fun anniversary(thisYear: Int): Int = (thisYear - startYear).coerceAtLeast(0)

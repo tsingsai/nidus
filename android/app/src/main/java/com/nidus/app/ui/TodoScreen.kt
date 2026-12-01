@@ -1,4 +1,4 @@
-package com.nidus.app.ui
+﻿package com.nidus.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -211,10 +212,9 @@ fun TodoScreen(
         didInitialScroll = true
     }
 
-    // 在左 / 右扇区停住 500ms → 震动 → 标签升级(复制→导出、编辑→删除)。
-    // 记事的圆环有这段,待办页原来漏了,所以停住永远变不成「删除」。
+    // 停在「复制」够久 → 升级成「导出」。删除已经是一级动作,不用停了
     LaunchedEffect(ringSector, ringTodoId) {
-        if (ringSector == RingSector.LEFT || ringSector == RingSector.RIGHT) {
+        if (ringSector == RingSector.COPY) {
             delay(500)
             if (!ringUpgraded) {
                 vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))
@@ -239,19 +239,20 @@ fun TodoScreen(
         if (id == null || sector == null) return
         val target = todos.firstOrNull { it.id == id } ?: return
         when (sector) {
-            RingSector.LEFT -> if (!upgraded) {
+            RingSector.COPY -> if (!upgraded) {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.text))
             }
-            RingSector.RIGHT -> if (upgraded) {
-                // 待办不进回收站,删了就没了 —— 所以要一次确认
-                purgeTarget = target
-            } else {
+            RingSector.EDIT -> {
                 // 记下"打开卡片"的时刻,保存时用它算这一版改了多少秒
                 editStartedAt = LocalDateTime.now()
                 sheetTodo = target
             }
-            RingSector.DOWN -> doneTarget = target
-            RingSector.UP -> Unit
+            RingSector.DELETE -> {
+                // 待办也是进回收站,不是真删
+                purgeTarget = target
+            }
+            RingSector.TODO -> doneTarget = target
+            RingSector.COUNTDOWN -> Unit
         }
     }
 
@@ -284,7 +285,8 @@ fun TodoScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .heightIn(min = PageMetrics.HeaderMin)
+                    .padding(horizontal = PageMetrics.HeaderH, vertical = PageMetrics.HeaderV),
             ) {
                 Text(
                     text = "待办",
@@ -315,12 +317,12 @@ fun TodoScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 20.dp,
-                        top = 10.dp,
-                        end = 20.dp,
-                        bottom = 96.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                            start = PageMetrics.ListH,
+                            top = PageMetrics.ListTop,
+                            end = PageMetrics.ListH,
+                            bottom = PageMetrics.ListBottom,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(PageMetrics.ItemGap),
                 ) {
                     sections.forEach { section ->
                         val header = section.first
@@ -329,7 +331,7 @@ fun TodoScreen(
                                 text = header,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
+                                // 靠左 —— 和纪念碑谷一样,居中会干扰气泡里的内容
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 8.dp),
@@ -363,7 +365,7 @@ fun TodoScreen(
                                     val next = sectorAt(position, ringCenter, innerPx, outerPx)
                                     if (next != ringSector) {
                                         ringSector = next
-                                        if (next != RingSector.LEFT && next != RingSector.RIGHT) {
+                                        if (next != RingSector.COPY && next != RingSector.EDIT) {
                                             ringUpgraded = false
                                         }
                                     }
@@ -469,7 +471,7 @@ fun TodoScreen(
                 onDismissRequest = { purgeTarget = null },
                 title = { Text("删除这条待办？") },
                 text = {
-                    Text("待办不进回收站,删掉就没了。")
+                    Text("它会移入回收站，之后还能恢复。")
                 },
                 confirmButton = {
                     TextButton(
@@ -477,8 +479,8 @@ fun TodoScreen(
                             val id = target.id
                             purgeTarget = null
                             scope.launch {
-                                repository.purge(id)
-                                Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
+                                repository.moveToTrash(id)
+                                Toast.makeText(context, "已移入回收站", Toast.LENGTH_SHORT).show()
                             }
                         },
                     ) {

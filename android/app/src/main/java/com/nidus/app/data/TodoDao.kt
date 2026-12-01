@@ -18,12 +18,42 @@ import kotlinx.coroutines.flow.Flow
 abstract class TodoDao {
 
     @Query(
-        "SELECT * FROM todo ORDER BY " +
+        "SELECT * FROM todo WHERE deleted_at = 0 ORDER BY " +
             "CASE WHEN due = 0 THEN 1 ELSE 0 END ASC, " +
             "due ASC, " +
             "created_at DESC"
     )
     abstract fun observeAll(): Flow<List<TodoEntity>>
+
+    /** 回收站里的待办,最近删的在前。 */
+    @Query("SELECT * FROM todo WHERE deleted_at > 0 ORDER BY deleted_at DESC")
+    abstract fun observeTrash(): Flow<List<TodoEntity>>
+
+    /** 移入回收站:只打标记。 */
+    @Query("UPDATE todo SET deleted_at = :deletedAt WHERE id = :id")
+    abstract suspend fun markDeleted(id: String, deletedAt: Long)
+
+    /** 从回收站恢复。 */
+    @Query("UPDATE todo SET deleted_at = 0 WHERE id = :id")
+    abstract suspend fun restoreFromTrash(id: String)
+
+    @Query("DELETE FROM todo WHERE deleted_at > 0")
+    abstract suspend fun purgeAllTrash()
+
+    /**
+     * 清空回收站:先删版本再删本体 —— 顺序反了子查询就查不到东西了。
+     */
+    @Transaction
+    open suspend fun purgeAllTrashWithEdits() {
+        deleteTrashEdits()
+        purgeAllTrash()
+    }
+
+    @Query(
+        "DELETE FROM edit WHERE owner_type = 'todo' AND owner_id IN " +
+            "(SELECT id FROM todo WHERE deleted_at > 0)"
+    )
+    abstract suspend fun deleteTrashEdits()
 
     @Query("SELECT * FROM todo WHERE id = :id")
     abstract suspend fun byId(id: String): TodoEntity?

@@ -15,7 +15,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
  * 库名是 `nidus_enc.db` —— 和以前的明文库 `nidus.db` 分开。
  * 旧文件留在原处不读,里面是测试数据,需要时手动删。
  *
- * version = 14:memorial 恢复 (month, day, year) 唯一 —— 同年同一天算同一条。
+ * version = 15:todo / memorial 加 deleted_at —— 回收站要装三种东西。
  * **破坏性迁移**:版本变化时清空重建,不写迁移脚本。发布前必须换成正规模移。
  */
 @Database(
@@ -25,7 +25,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         EditEntity::class,
         MemorialEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = false,
 )
 abstract class NidusDatabase : RoomDatabase() {

@@ -208,10 +208,32 @@ class TodoRepository(context: Context) {
             (prefix.length + (index - start))
     }
 
+    /** 移入回收站(不是真删)。 */
+    suspend fun moveToTrash(id: String) {
+        dao.markDeleted(id, System.currentTimeMillis())
+    }
+
+    fun observeTrash(): Flow<List<Todo>> =
+        dao.observeTrash().map { list ->
+            list.map { entity ->
+                entity.toTodo(
+                    versions = dao.editCount(entity.id).coerceAtLeast(1),
+                    deletedAt = LocalDateTime.ofInstant(
+                        Instant.ofEpochMilli(entity.deletedAt),
+                        ZoneId.systemDefault(),
+                    ),
+                )
+            }
+        }
+
+    suspend fun restore(id: String) = dao.restoreFromTrash(id)
+
     /** 彻底删除。 */
     suspend fun purge(id: String) {
         dao.purge(id)
     }
+
+    suspend fun purgeAllTrash() = dao.purgeAllTrashWithEdits()
 
     /** 来源记事被彻底删除时调用:待办保留,只是不再挂着来源。 */
     suspend fun detachFromNote(noteId: String) {
@@ -222,7 +244,10 @@ class TodoRepository(context: Context) {
 private fun LocalDateTime.toMillis(): Long =
     atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
-private fun TodoEntity.toTodo(versions: Int = 1): Todo {
+private fun TodoEntity.toTodo(
+    versions: Int = 1,
+    deletedAt: LocalDateTime? = null,
+): Todo {
     val zone = ZoneId.systemDefault()
     return Todo(
         id = id,
@@ -236,5 +261,6 @@ private fun TodoEntity.toTodo(versions: Int = 1): Todo {
         done = done,
         createdAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAt), zone),
         versions = versions,
+        deletedAt = deletedAt,
     )
 }

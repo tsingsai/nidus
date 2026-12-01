@@ -1,4 +1,4 @@
-package com.nidus.app.ui
+﻿package com.nidus.app.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,17 +44,6 @@ import java.time.Duration
 import java.time.format.DateTimeFormatter
 
 private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
-
-/** 气泡左右内边距,和 Box 的 padding 保持一致。 */
-private val BUBBLE_PADDING = 16.dp
-
-/** 字数与三个方块之间的间距。 */
-private val COUNT_GAP = 8.dp
-
-/** 三个方块的尺寸与间距(和 BackFace 里的写法保持一致)。 */
-private val BLOCK_WIDTH = 16.dp
-private val BLOCK_HEIGHT = 11.dp
-private val BLOCK_GAP = 4.dp
 
 /**
  * 字数:非空白字符数。
@@ -116,7 +105,7 @@ fun NoteBubble(
         val frontLabel = textMeasurer
             .measure(AnnotatedString("思考已完成，用时"), labelStyle)
             .size.width.toFloat()
-        with(localDensity) { BUBBLE_PADDING.toPx() } + frontLabel
+        with(localDensity) { BubbleMetrics.PadH.toPx() } + frontLabel
     }
 
     val bandRightInsetPx = remember(textMeasurer, labelStyle, localDensity) {
@@ -124,8 +113,10 @@ fun NoteBubble(
             .measure(AnnotatedString("0000"), labelStyle)
             .size.width.toFloat()
         with(localDensity) {
-            BUBBLE_PADDING.toPx() +
-                (BLOCK_WIDTH * 3 + BLOCK_GAP * 2 + COUNT_GAP).toPx() +
+            BubbleMetrics.PadH.toPx() +
+                (BubbleMetrics.BlockW * 3 +
+                    BubbleMetrics.BlockGap * 2 +
+                    BubbleMetrics.SlotGap).toPx() +
                 countWidth
         }
     }
@@ -188,6 +179,15 @@ fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
         }
     }
 
+    // ×N 和字数各留一个固定宽度的槽 —— 和待办、纪念同一套。
+    // 不留的话,`×3` 和 `×12` 会把后面的「字数」「灰块」挤歪。
+    val editSlot = remember(measurer, labelStyle, density) {
+        with(density) { measurer.measure(AnnotatedString("×99"), labelStyle).size.width.toDp() }
+    }
+    val countSlot = remember(measurer, labelStyle, density) {
+        with(density) { measurer.measure(AnnotatedString("0000"), labelStyle).size.width.toDp() }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -201,20 +201,23 @@ fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
             modifier = Modifier.width(timeColumn),
         )
         // 间隔固定,不依赖空格宽度,这样每条记事的保存时间都在同一竖线上
-        Spacer(Modifier.size(12.dp))
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
         Text(
             text = note.savedAt.format(TIME_FORMATTER),
             style = timeStyle,
             color = muted,
         )
-        if (note.editCount > 0) {
-            Spacer(Modifier.size(8.dp))
-            // 显示的是**第几版**(含最初那一版):改过 1 次 = ×2。没改过就不显示。
-            Text(
-                text = "×${note.editCount + 1}",
-                style = labelStyle,
-                color = muted,
-            )
+        // 车位:×N(没改过就空着,但占位)
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
+        Box(Modifier.width(editSlot)) {
+            if (note.editCount > 0) {
+                // 显示的是**第几版**(含最初那一版):改过 1 次 = ×2。
+                Text(
+                    text = "×${note.editCount + 1}",
+                    style = labelStyle,
+                    color = muted,
+                )
+            }
         }
         Spacer(Modifier.weight(1f))
         if (showClip) {
@@ -224,14 +227,17 @@ fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
                 style = labelStyle,
                 color = muted,
             )
-            Spacer(Modifier.size(6.dp))
+            Spacer(Modifier.size(BubbleMetrics.SlotGap))
         }
-        Text(
-            text = charCount(note.content).toString(),
-            style = MaterialTheme.typography.labelSmall,
-            color = muted,
-        )
-        Spacer(Modifier.size(8.dp))
+        // 车位:字数
+        Box(Modifier.width(countSlot), contentAlignment = Alignment.CenterEnd) {
+            Text(
+                text = charCount(note.content).toString(),
+                style = labelStyle,
+                color = muted,
+            )
+        }
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
         MaskBlocks()
     }
 }
@@ -245,11 +251,11 @@ fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
 @Composable
 fun MaskBlocks() {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(BubbleMetrics.BlockGap)) {
         repeat(3) {
             Box(
                 Modifier
-                    .size(width = BLOCK_WIDTH, height = BLOCK_HEIGHT)
+                    .size(width = BubbleMetrics.BlockW, height = BubbleMetrics.BlockH)
                     .clip(RoundedCornerShape(3.dp))
                     .background(muted.copy(alpha = 0.28f))
             )
@@ -277,7 +283,7 @@ private fun FrontFace(
             style = MaterialTheme.typography.labelSmall,
             color = muted,
         )
-        Spacer(Modifier.size(6.dp))
+        Spacer(Modifier.size(BubbleMetrics.MetaGap))
         Text(
             text = note.content,
             style = MaterialTheme.typography.bodyLarge,
@@ -302,10 +308,16 @@ private fun FrontFace(
                     style = MaterialTheme.typography.labelSmall,
                     color = muted,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(BubbleMetrics.ChipCorner))
                         .clickable(onClick = onToggleExpand)
-                        .background(muted.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .background(
+                            muted.copy(alpha = 0.10f),
+                            RoundedCornerShape(BubbleMetrics.ChipCorner),
+                        )
+                        .padding(
+                            horizontal = BubbleMetrics.ChipPadH,
+                            vertical = BubbleMetrics.ChipPadV,
+                        ),
                 )
             }
         }

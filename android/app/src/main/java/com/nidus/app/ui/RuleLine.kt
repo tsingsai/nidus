@@ -56,7 +56,7 @@ fun LabeledRule(
                 )
             }
         }
-        Spacer(Modifier.size(3.dp))
+        Spacer(Modifier.size(BubbleMetrics.RuleGap))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }

@@ -39,6 +39,8 @@ object SeedData {
 
         if (dao.count() == 0) {
             seedNotes(dao, now)
+            // 长文本只在首次造数据时补 —— 它属于"记事",不该单独判断
+            seedLongNotes(dao, now)
         }
         val todoDao = db.todoDao()
         if (todoDao.count() == 0) {
@@ -48,9 +50,68 @@ object SeedData {
         if (memorialDao.count() == 0) {
             seedMemorials(memorialDao, now)
         }
+        // 回收站里要有东西可看:把几条记事移进去(只在回收站为空时补一次)
+        if (dao.allTrashNotes().isEmpty()) {
+            seedTrash(dao, now)
+        }
     }
 
-    /** 造几个碑:覆盖"有周年""刚设的第 0 年""一天一个被覆盖"这几种情况。 */
+    /**
+     * 把已经造好的几条记事移进回收站,让回收站页有内容可看。
+     *
+     * 挑不同日期的几条,这样"年 / 月 / 日 / 时"四档分段都能验到。
+     */
+    private suspend fun seedTrash(dao: NoteDao, now: LocalDateTime) {
+        val zone = ZoneId.systemDefault()
+        // 挑最近的三条,删掉时间错开一小时 —— 让回收站的分段有层次
+        val candidates = dao.allNotes().takeLast(3)
+        val base = now.minusHours(6).toMillis(zone)
+        candidates.forEachIndexed { index, note ->
+            dao.markDeleted(note.id, base + index * 3600_000L)
+        }
+    }
+
+    /**
+     * 造几条**长文本**记事 —— 用来验正面的折叠与展开。
+     *
+     * 短的、两行的、明显超两行的各一条;正文里刻意带换行和长句。
+     */
+    private suspend fun seedLongNotes(dao: NoteDao, now: LocalDateTime) {
+        val zone = ZoneId.systemDefault()
+        LONG_TEXTS.forEachIndexed { index, text ->
+            val at = now.minusDays(index.toLong() + 1).withHour(10).withMinute(30).withSecond(15)
+            val id = UUID.randomUUID().toString()
+            val millis = at.toMillis(zone)
+            dao.upsert(
+                NoteEntity(
+                    id = id,
+                    content = text,
+                    createdAt = millis,
+                    savedAt = millis + 90_000,
+                    editCount = 0,
+                    activeSeconds = 90,
+                )
+            )
+            dao.insertEdit(
+                EditEntity(
+                    id = UUID.randomUUID().toString(),
+                    ownerType = EditEntity.NOTE,
+                    ownerId = id,
+                    content = text,
+                    startedAt = millis,
+                    savedAt = millis + 90_000,
+                )
+            )
+        }
+    }
+
+    private val LONG_TEXTS = listOf(
+        "把今天这一整段都记下来。早上去医院取报告,排队的人比上次多,等了快四十分钟。抽血的护士说结果要下午才出,就先回家了。路上买了个煎饼,加了两个蛋,老板问要不要辣,我说不要。中午睡不着,起来把书架理了一遍,翻出去年买的那本一直没看的书。",
+        "下午三点收到短信说报告出来了,一切正常。松了口气,但也有点空落落的 —— 紧张了一周,忽然没事了,反倒不知道接下来该干什么。",
+        "一句话。",
+    )
+
+    /** 造几个纪念:覆盖"有周年""刚设的第 0 年""同一天不同年"这几种情况。 */
     private suspend fun seedMemorials(dao: MemorialDao, now: LocalDateTime) {
         val zone = ZoneId.systemDefault()
         val thisYear = now.year

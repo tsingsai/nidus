@@ -26,6 +26,8 @@ data class TodoEntity(
     val text: String,
     val due: Long = 0,
     val done: Boolean = false,
+    /** 0 = 还在;大于 0 = 在回收站,值就是删除时刻。 */
+    @ColumnInfo(name = "deleted_at") val deletedAt: Long = 0,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "saved_at") val savedAt: Long,
 )

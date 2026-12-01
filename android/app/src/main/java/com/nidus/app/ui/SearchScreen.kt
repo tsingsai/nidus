@@ -1,4 +1,4 @@
-package com.nidus.app.ui
+﻿package com.nidus.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -141,7 +142,7 @@ fun SearchScreen(
         val upgraded = ringUpgraded
         closeRing()
         if (id == null || sector == null) return
-        if (sector == RingSector.LEFT && !upgraded) {
+        if (sector == RingSector.COPY && !upgraded) {
             val target = hits.firstOrNull { it.id == id } ?: return
             clipboard?.setPrimaryClip(ClipData.newPlainText("nidus", target.text))
         }
@@ -161,7 +162,8 @@ fun SearchScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .heightIn(min = PageMetrics.HeaderMin)
+                    .padding(horizontal = PageMetrics.HeaderH, vertical = PageMetrics.HeaderV),
             ) {
                 TimeGroupSelector(
                     selected = group,
@@ -199,8 +201,8 @@ fun SearchScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(PageMetrics.ListH),
+                    verticalArrangement = Arrangement.spacedBy(PageMetrics.ItemGap),
                 ) {
                     sections.forEach { section ->
                         val header = section.first
@@ -210,7 +212,7 @@ fun SearchScreen(
                                     text = header,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
+
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 8.dp),
@@ -273,7 +275,7 @@ fun SearchScreen(
                                                 val next = sectorAt(position, ringCenter, innerPx, outerPx)
                                                 if (next != ringSector) {
                                                     ringSector = next
-                                                    if (next != RingSector.LEFT) ringUpgraded = false
+                                                    if (next != RingSector.COPY) ringUpgraded = false
                                                 }
                                             }
                                         },
@@ -311,7 +313,7 @@ fun SearchScreen(
                                                 val next = sectorAt(position, ringCenter, innerPx, outerPx)
                                                 if (next != ringSector) {
                                                     ringSector = next
-                                                    if (next != RingSector.LEFT) ringUpgraded = false
+                                                    if (next != RingSector.COPY) ringUpgraded = false
                                                 }
                                             }
                                         },
@@ -348,7 +350,7 @@ fun SearchScreen(
                                                 val next = sectorAt(position, ringCenter, innerPx, outerPx)
                                                 if (next != ringSector) {
                                                     ringSector = next
-                                                    if (next != RingSector.LEFT) ringUpgraded = false
+                                                    if (next != RingSector.COPY) ringUpgraded = false
                                                 }
                                             }
                                         },
