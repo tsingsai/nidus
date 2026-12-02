@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import com.nidus.app.ui.memorial.MemorialBubble
 import com.nidus.app.ui.note.NoteBubble
 import com.nidus.app.ui.note.NoteEditHistoryDialog
@@ -61,6 +62,7 @@ import com.nidus.app.ui.common.RingEnabled
 import com.nidus.app.ui.common.RingSector
 import com.nidus.app.ui.common.RingSize
 import com.nidus.app.ui.model.SearchHit
+import com.nidus.app.ui.model.NoteEdit
 import com.nidus.app.ui.model.SearchScope
 import com.nidus.app.ui.common.TimeGroup
 import com.nidus.app.ui.common.TimeGroupSelector
@@ -119,16 +121,24 @@ fun SearchScreen(
     val outerPx = with(density) { RingSize.outerRadius.toPx() }
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
 
-    // 编辑记录
-    var historyNoteId by remember { mutableStateOf<String?>(null) }
-    val historyEdits by remember(historyNoteId) {
-        val id = historyNoteId
-        if (id == null) flowOf(emptyList()) else repository.observeEdits(id)
-    }.collectAsState(initial = emptyList())
-
     // 待办搜索走另一个仓库 —— 四个范围的数据互不相干
     val todoRepository = remember { TodoRepository(context) }
     val memorialRepository = remember { MemorialRepository(context) }
+
+    // 编辑记录:记事 / 待办 / 纪念各取各的版本记录,共用一个弹窗。
+    // 之前只有记事接了,待办和纪念长按背面没反应。
+    var historyHit by remember { mutableStateOf<SearchHit?>(null) }
+    val historyEdits by remember(historyHit) {
+        val hit = historyHit
+        when {
+            hit == null -> flowOf(emptyList())
+            hit.note != null -> repository.observeEdits(hit.id)
+            hit.todo != null -> todoRepository.observeVersions(hit.id)
+            hit.memorial != null -> memorialRepository.observeVersions(hit.id)
+                .map { list -> list.map { it.toNoteEditOf() } }
+            else -> flowOf(emptyList())
+        }
+    }.collectAsState(initial = emptyList())
 
     // 输入停顿一下再查,免得每敲一个字都全量扫一遍
     LaunchedEffect(query, scope) {
@@ -140,6 +150,7 @@ fun SearchScreen(
         onHitsChange(
             when (scope) {
                 SearchScope.TODO -> todoRepository.search(query)
+                SearchScope.ARCHIVED -> todoRepository.searchArchived(query)
                 SearchScope.MEMORIAL -> memorialRepository.search(query)
                 else -> repository.search(query, scope)
             }
@@ -166,7 +177,12 @@ fun SearchScreen(
 
     val sections = remember(hits, group) { buildHitSections(hits, group) }
 
-    Box(Modifier.fillMaxSize()) {
+    // 盖在别的页面上的一层,自己要有底色 —— 否则底下的内容会透上来
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -181,6 +197,12 @@ fun SearchScreen(
                     .heightIn(min = PageMetrics.HeaderMin)
                     .padding(horizontal = PageMetrics.HeaderH, vertical = PageMetrics.HeaderV),
             ) {
+                // 左上角写明"在搜什么" —— 范围不对是搜索最容易白费力气的地方
+                Text(
+                    text = scope.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
                 TimeGroupSelector(
                     selected = group,
                     onSelect = { onGroupChange(it) },
@@ -224,15 +246,25 @@ fun SearchScreen(
                         val header = section.first
                         if (header != null) {
                             item(key = "header-$header") {
-                                Text(
-                                    text = header,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-
+                                // 标题后面接一条横线,纵向对齐标题的中线 ——
+                                // 标题只当分隔,右边剩下的地方用线补满
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 8.dp),
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = header,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.size(10.dp))
+                                    HorizontalDivider(
+                                        modifier = Modifier.weight(1f),
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                    )
+                                }
                             }
                         }
                         items(items = section.second, key = { it.id }) { hit ->
@@ -242,9 +274,19 @@ fun SearchScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (hit.versionLabel != null) {
+                                // 同一个词在多版里都出现过时,只出一条结果 ——
+                                // 但把"一共几版命中"说清楚。
+                                // 当前内容也命中时 versionLabel 是空的,所以这一行要独立判断。
+                                if (hit.versionLabel != null || hit.matchVersionCount > 1) {
+                                    val extra = if (hit.matchVersionCount > 1) {
+                                        "共 ${hit.matchVersionCount} 版命中"
+                                    } else {
+                                        ""
+                                    }
+                                    val label = listOfNotNull(hit.versionLabel, extra.ifEmpty { null })
+                                        .joinToString(" · ")
                                     Text(
-                                        text = hit.versionLabel,
+                                        text = label,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
@@ -279,7 +321,7 @@ fun SearchScreen(
                                                 closeRing()
                                             }
                                         },
-                                        onLongPressBack = { },
+                                        onLongPressBack = { if (ringNoteId == null) historyHit = hit },
                                         onRingStart = { position ->
                                             ringNoteId = memorial.id
                                             ringCenter = position
@@ -317,7 +359,7 @@ fun SearchScreen(
                                                 closeRing()
                                             }
                                         },
-                                        onLongPressBack = { },
+                                        onLongPressBack = { if (ringNoteId == null) historyHit = hit },
                                         onRingStart = { position ->
                                             ringNoteId = todo.id
                                             ringCenter = position
@@ -373,7 +415,7 @@ fun SearchScreen(
                                         onRingEnd = { commitRing() },
                                         onRingCancel = { closeRing() },
                                         onLongPressBack = {
-                                            if (ringNoteId == null) historyNoteId = note.id
+                                            if (ringNoteId == null) historyHit = hit
                                         },
                                         expanded = expandedIds.value.contains(note.id),
                                         onToggleExpand = {
@@ -475,10 +517,11 @@ fun SearchScreen(
             )
         }
 
-        if (historyNoteId != null) {
+        val shownHistory = historyHit
+        if (shownHistory != null) {
             NoteEditHistoryDialog(
                 edits = historyEdits,
-                onDismiss = { historyNoteId = null },
+                onDismiss = { historyHit = null },
             )
         }
     }
@@ -505,4 +548,15 @@ private fun buildHitSections(
     else -> hits
         .groupBy { group.keyOf(it.groupTime) }
         .map { (_, list) -> group.headerOf(list.first().groupTime) to list }
+}
+
+/** 纪念的版本记录 → 编辑记录用的形状(带「改于 N 周年」那一行留给纪念页,这里只要时间)。 */
+private fun com.nidus.app.data.edit.EditEntity.toNoteEditOf(): NoteEdit {
+    val zone = java.time.ZoneId.systemDefault()
+    return NoteEdit(
+        id = id,
+        startedAt = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(startedAt), zone),
+        savedAt = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(savedAt), zone),
+        content = content,
+    )
 }

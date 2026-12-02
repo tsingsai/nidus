@@ -74,6 +74,7 @@ import com.nidus.app.ui.model.NoteEdit
 import com.nidus.app.ui.note.NoteEditHistoryDialog
 import com.nidus.app.ui.common.NoteRingMenu
 import com.nidus.app.ui.common.PageMetrics
+import com.nidus.app.ui.common.nextAllFaces
 import com.nidus.app.ui.common.RingEnabled
 import com.nidus.app.ui.common.RingSector
 import com.nidus.app.ui.common.RingSize
@@ -127,23 +128,13 @@ fun MemorialScreen(
     fun faceOf(memorial: Memorial): Boolean = faceOverrides.value[memorial.id] ?: true
 
     fun cycleFaces() {
-        when {
-            flipStage == 0 && faceOverrides.value.isNotEmpty() -> {
-                faceOverrides.value = emptyMap()
-            }
-            flipStage == 0 -> {
-                faceOverrides.value = memorials.associate { it.id to true }
-                flipStage = 1
-            }
-            flipStage == 1 -> {
-                faceOverrides.value = memorials.associate { it.id to false }
-                flipStage = 2
-            }
-            else -> {
-                faceOverrides.value = emptyMap()
-                flipStage = 0
-            }
-        }
+        // 默认正面 → 长按第一次全翻到背面;被单独翻过的话,先全部归位到正面
+        faceOverrides.value = nextAllFaces(
+            current = faceOverrides.value,
+            ids = memorials.map { it.id },
+            defaultFace = { true },
+            flippedFace = false,
+        )
     }
 
     // 分组:月 / 日
@@ -372,6 +363,7 @@ fun MemorialScreen(
             dimmed = ringId != null,
             onClick = { if (ringId == null) close() },
             searchable = true,
+            searchHint = "纪念碑搜索",
             onOpenSearch = { if (ringId == null) onOpenSearch() },
             vibrate = { vibrator?.vibrate(VibrationEffect.createOneShot(40, 255)) },
             modifier = Modifier

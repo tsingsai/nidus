@@ -432,6 +432,10 @@ fun TrashScreen(
             fontSize = 14.sp,
             dimmed = ringId != null,
             onClick = { if (ringId == null) close() },
+            // 按住「退出」向右拖 = 回收站搜索(重写这一页时漏掉了入口)
+            searchable = true,
+            onOpenSearch = { if (ringId == null) onOpenSearch() },
+            searchHint = "回收站搜索",
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()

@@ -178,6 +178,12 @@ class MemorialRepository(context: Context) {
                 excerptMatchStart = prefix.length + (at - start),
                 excerptMatchLength = keyword.length,
                 versionLabel = if (hitIndex >= 0) "第 ${hitIndex + 1} 版" else null,
+                // 当前内容算一版,历史里命中的再累加;和当前正文相同的那一版**不重复计**
+                matchVersionCount = 1 +
+                    versions.count {
+                        it.content != entity.content &&
+                            it.content.contains(keyword, ignoreCase = true)
+                    },
                 groupTime = runCatching { LocalDate.of(memorial.year, memorial.month, memorial.day) }
                     .getOrElse { LocalDate.of(memorial.year, 1, 1) }
                     .atStartOfDay(),

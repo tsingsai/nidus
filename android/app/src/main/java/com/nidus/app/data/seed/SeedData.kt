@@ -318,6 +318,24 @@ object SeedData {
                     savedAt = createdAt.toMillis(zone),
                 ),
             )
+
+            // 已完成的再补一版"状态记录" —— 正常使用时勾掉会写这么一版,
+            // 缺了它编辑记录里就看不出"什么时候完成的"
+            if (seed.done) {
+                val doneAt = createdAt.plusHours(3).toMillis(zone)
+                todoDao.insertEdit(
+                    EditEntity(
+                        id = UUID.randomUUID().toString(),
+                        ownerType = EditEntity.TODO,
+                        ownerId = id,
+                        content = seed.text,
+                        due = dueMillis,
+                        done = true,
+                        startedAt = doneAt,
+                        savedAt = doneAt,
+                    ),
+                )
+            }
         }
     }
 

@@ -26,6 +26,32 @@ private val VERSION_DUE: DateTimeFormatter =
 class TodoRepository(context: Context) {
 
     private val dao: TodoDao = NidusDatabase.get(context).todoDao()
+    private val appContext = context.applicationContext
+
+    /**
+     * 每天零点之后第一次进来,把已完成的自动归档。
+     *
+     * 用 SharedPreferences 记"上次自动归档是哪一天" —— 这是一次性的日子标记,
+     * 不是业务数据,不值得为它加一张表。
+     *
+     * 返回这次是否真的归档了。
+     */
+    suspend fun autoArchiveIfNewDay(): Boolean {
+        val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = java.time.LocalDate.now().toString()
+        if (prefs.getString(KEY_LAST_AUTO_ARCHIVE, null) == today) return false
+
+        // 先写标记再归档:万一中间崩了,也不会每次进来都重跑一遍
+        prefs.edit().putString(KEY_LAST_AUTO_ARCHIVE, today).apply()
+        if (dao.archivableCount() == 0) return false
+        dao.archiveDone(System.currentTimeMillis())
+        return true
+    }
+
+    private companion object {
+        const val PREFS = "nidus_prefs"
+        const val KEY_LAST_AUTO_ARCHIVE = "last_auto_archive_day"
+    }
 
     /** 当前全部待办(不含回收站)。公告要算一遍,所以给一个挂起版本。 */
     suspend fun all(): List<Todo> = observeAll().first()
@@ -194,12 +220,75 @@ class TodoRepository(context: Context) {
                 excerptMatchStart = start,
                 excerptMatchLength = keyword.length,
                 versionLabel = if (hitIndex >= 0) "第 ${hitIndex + 1} 版" else null,
+                // 当前内容算一版,历史里命中的再累加 —— 用来显示"共 N 版命中"
+                matchVersionCount = 1 +
+                    versions.count {
+                        it.content != entity.text &&
+                            it.content.contains(keyword, ignoreCase = true)
+                    },
                 // 待办按到期时间排序;没设日期的用创建时间,自然落在最后
                 groupTime = todo.due ?: todo.createdAt,
                 todo = todo,
             )
         }
 
+        return hits.sortedByDescending { it.groupTime }
+    }
+
+    /**
+     * 搜**归档**里的待办。
+     *
+     * 和待办搜索一样,**历史版本也搜** —— 一条待办归档前改过几版,
+     * 那几版里的字同样应该搜得到。
+     *
+     * 排序用归档时间 —— 归档是往回看,和待办页的"到期时间"不是一回事。
+     */
+    suspend fun searchArchived(query: String): List<SearchHit> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+
+        val hits = ArrayList<SearchHit>()
+        dao.observeArchived().first().forEach { entity ->
+            val versions = if (entity.text.contains(keyword, ignoreCase = true)) {
+                emptyList()
+            } else {
+                dao.observeEdits(entity.id).first()
+            }
+            val hitIndex = versions.indexOfLast { it.content.contains(keyword, ignoreCase = true) }
+
+            val source = when {
+                entity.text.contains(keyword, ignoreCase = true) -> entity.text
+                hitIndex >= 0 -> versions[hitIndex].content
+                else -> return@forEach
+            }
+            val at = source.indexOf(keyword, ignoreCase = true)
+            if (at < 0) return@forEach
+
+            val (excerpt, start) = excerptOf(source, at, keyword.length)
+            val archivedAt = LocalDateTime.ofInstant(
+                Instant.ofEpochMilli(entity.archivedAt),
+                ZoneId.systemDefault(),
+            )
+            hits += SearchHit(
+                id = entity.id,
+                text = entity.text,
+                excerpt = excerpt,
+                excerptMatchStart = start,
+                excerptMatchLength = keyword.length,
+                versionLabel = if (hitIndex >= 0) "第 ${hitIndex + 1} 版" else null,
+                // 当前内容算一版,历史里命中的再累加 —— 用来显示"共 N 版命中"
+                matchVersionCount = 1 +
+                    versions.count {
+                        it.content != entity.text &&
+                            it.content.contains(keyword, ignoreCase = true)
+                    },
+                groupTime = archivedAt,
+                todo = entity.toTodo(
+                    versions = dao.editCount(entity.id).coerceAtLeast(1),
+                    archivedAt = archivedAt,
+                ),
+            )
+        }
         return hits.sortedByDescending { it.groupTime }
     }
 
@@ -222,7 +311,15 @@ class TodoRepository(context: Context) {
 
     /** 归档记录:只读,按归档时间倒序。 */
     fun observeArchived(): Flow<List<Todo>> = dao.observeArchived().map { list ->
-        list.map { entity -> entity.toTodo(versions = dao.editCount(entity.id).coerceAtLeast(1)) }
+        list.map { entity ->
+            entity.toTodo(
+                versions = dao.editCount(entity.id).coerceAtLeast(1),
+                archivedAt = LocalDateTime.ofInstant(
+                    Instant.ofEpochMilli(entity.archivedAt),
+                    ZoneId.systemDefault(),
+                ),
+            )
+        }
     }
 
     /** 移入回收站(不是真删)。 */
@@ -264,6 +361,7 @@ private fun LocalDateTime.toMillis(): Long =
 private fun TodoEntity.toTodo(
     versions: Int = 1,
     deletedAt: LocalDateTime? = null,
+    archivedAt: LocalDateTime? = null,
 ): Todo {
     val zone = ZoneId.systemDefault()
     return Todo(
@@ -279,5 +377,6 @@ private fun TodoEntity.toTodo(
         createdAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAt), zone),
         versions = versions,
         deletedAt = deletedAt,
+        archivedAt = archivedAt,
     )
 }

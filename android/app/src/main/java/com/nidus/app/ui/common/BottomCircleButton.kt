@@ -61,6 +61,8 @@ fun BottomCircleButton(
     modifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
     searchable: Boolean = false,
+    /** 拖动拉长时,框里显示的字(比如「记事搜索」)。拖完就不显示了。 */
+    searchHint: String? = null,
     onOpenSearch: (() -> Unit)? = null,
     vibrate: () -> Unit = {},
 ) {
@@ -154,6 +156,17 @@ fun BottomCircleButton(
             fontSize = fontSize,
             modifier = Modifier.alpha((1f - progress * 2f).coerceIn(0f, 1f)),
         )
+        // 拖动过程中:左边写出"在搜什么",右边是放大镜;松手进了搜索页就不再显示
+        if (progress > 0f && searchHint != null) {
+            Text(
+                text = searchHint,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 16.dp)
+                    .alpha(progress),
+            )
+        }
         if (progress > 0f) {
             Text(
                 text = "⌕",

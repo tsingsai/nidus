@@ -30,7 +30,9 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import com.nidus.app.ui.common.Bubble
+import com.nidus.app.ui.common.BubbleMetaRow
 import com.nidus.app.ui.common.BubbleMetrics
+import com.nidus.app.ui.common.shortDate
 import com.nidus.app.ui.note.MaskBlocks
 import com.nidus.app.ui.model.Todo
 import com.nidus.app.ui.common.dueText
@@ -111,6 +113,12 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
     val doneSlot = remember(measurer, labelStyle, density) {
         with(density) { measurer.measure(AnnotatedString("已完成"), labelStyle).size.width.toDp() }
     }
+    // 到期那一格也定宽:不然"不设日期"比完整时间短,后面的「已完成」就跟别人对不齐
+    val dueSlot = remember(measurer, timeStyle, density) {
+        with(density) {
+            measurer.measure(AnnotatedString("0000年00月00日 00:00:00"), timeStyle).size.width.toDp() + 2.dp
+        }
+    }
     val countSlot = remember(measurer, labelStyle, density) {
         with(density) { measurer.measure(AnnotatedString("0000"), labelStyle).size.width.toDp() }
     }
@@ -119,7 +127,8 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 车位一:到期那一刻
+        // 车位一:到期那一刻 —— **按内容自然宽**,不给定宽。
+        // 定宽的话完整时间会被框裁掉,看起来像"日期被遮挡"。
         Text(
             text = todo.due?.let { dueLabel(it) } ?: "不设日期",
             style = timeStyle,
@@ -128,20 +137,9 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
             softWrap = false,
         )
 
-        // 车位二:×N —— 和记事背面同一个位置
-        Spacer(Modifier.size(BubbleMetrics.SlotGap))
-        Box(Modifier.width(editSlot)) {
-            if (todo.versions > 1) {
-                Text(
-                    text = "×${todo.versions}",
-                    style = labelStyle,
-                    color = muted,
-                )
-            }
-        }
+        Spacer(Modifier.weight(1f))
 
-        // 车位三:已完成 —— 固定在 ×N 之后
-        Spacer(Modifier.size(BubbleMetrics.SlotGap))
+        // 「已完成」放在右端那一组的最左边 —— 从右边算位置,跨行一定对齐
         Box(Modifier.width(doneSlot)) {
             if (todo.done) {
                 Text(
@@ -151,8 +149,19 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
                 )
             }
         }
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
 
-        Spacer(Modifier.weight(1f))
+        // 右端固定三格:**×N ｜ 字数 ｜ 灰块**,所有气泡从右往左都是这个次序
+        Box(Modifier.width(editSlot)) {
+            if (todo.versions > 1) {
+                Text(
+                    text = "×${todo.versions}",
+                    style = labelStyle,
+                    color = muted,
+                )
+            }
+        }
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
 
         // 车位四:字数
         Box(Modifier.width(countSlot), contentAlignment = Alignment.CenterEnd) {
@@ -188,17 +197,13 @@ private fun TodoFront(
         // 这里只放"还剩多久",具体的年月日时分秒在背面 —— 两个都放会没有重点。
         val remaining = if (todo.done) null else dueText(todo.due, now)
         if (remaining != null) {
-            // 倒计时靠**右** —— 和纪念正面同一位置,公告里两种气泡并排时才一致
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Text(
-                    text = remaining,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            // 日期 ｜ 倒计时。**不写「到期」** —— 待办本来就是"到期"的意思,
+            // 那两个字不提供任何新信息。
+            BubbleMetaRow(
+                date = todo.due?.let { shortDate(it.toLocalDate()) }.orEmpty(),
+                label = null,
+                trailing = remaining,
+            )
             Spacer(Modifier.size(BubbleMetrics.MetaGap))
         }
         Text(

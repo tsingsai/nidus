@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +62,10 @@ import com.nidus.app.ui.day.DayScreen
 import com.nidus.app.ui.note.NoteEditHistoryDialog
 import com.nidus.app.ui.common.NoteRingMenu
 import com.nidus.app.ui.common.PageMetrics
+import com.nidus.app.ui.common.TimeGroup
+import com.nidus.app.ui.common.TimeGroupSelector
+import com.nidus.app.ui.common.headerOf
+import com.nidus.app.ui.common.nextAllFaces
 import com.nidus.app.ui.common.RingEnabled
 import com.nidus.app.ui.common.RingSector
 import com.nidus.app.ui.common.RingSize
@@ -83,16 +87,21 @@ private const val SECTION_NO_DUE = "无日期"
 fun TodoScreen(
     onExit: () -> Unit,
     onOpenNote: (String) -> Unit,
-    onOpenSearch: () -> Unit,
+    /** 参数是当前在不在归档态 —— 归档和待办要搜不同的范围 */
+    onOpenSearch: (archived: Boolean) -> Unit,
+    /** 归档态由外面持有 —— 从搜索回来要还在归档页 */
+    archiving: Boolean,
+    onArchivingChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val repository = remember { TodoRepository(context) }
     val todos by remember { repository.observeAll() }.collectAsState(initial = emptyList())
     val archived by remember { repository.observeArchived() }.collectAsState(initial = emptyList())
     // 归档态:列表只显示归档的,默认背面;再点一下回到正常列表
-    var archiving by remember { mutableStateOf(false) }
     var confirmArchive by remember { mutableStateOf(false) }
     var archivableCount by remember { mutableStateOf(0) }
+    // 归档列表按**归档时间**分段,不是按到期时间 —— 归档是往回看,不是待办
+    var archiveGroup by remember { mutableStateOf(TimeGroup.MONTH) }
     val visibleTodos = if (archiving) archived else todos
     val scope = rememberCoroutineScope()
 
@@ -122,33 +131,30 @@ fun TodoScreen(
     // 长按 + 的三段:0 默认、1 全正面、2 全背面
     var flipStage by remember { mutableStateOf(0) }
 
+    // 每天零点之后第一次进待办页:把已完成的自动归档
+    LaunchedEffect(Unit) {
+        repository.autoArchiveIfNewDay()
+    }
+
+    // 每次进出归档都把"翻过面"的记录清掉 —— 进去永远从默认面(背面)开始,
+    // 不会接着上次翻到一半的样子
+    LaunchedEffect(archiving) {
+        faceOverrides.value = emptyMap()
+        flipStage = 0
+    }
+
     fun faceOf(todo: Todo): Boolean =
         faceOverrides.value[todo.id] ?: (if (archiving) false else !todo.done)
 
     fun cycleFaces() {
-        when {
-            // 有人手动翻过 → 第一次长按先回到"默认"
-            flipStage == 0 && faceOverrides.value.isNotEmpty() -> {
-                faceOverrides.value = emptyMap()
-            }
-            flipStage == 0 && archiving -> {
-                // 归档态默认就是背面,第一次长按仍然"全背面" —— 和默认态同构
-                faceOverrides.value = visibleTodos.associate { it.id to false }
-                flipStage = 1
-            }
-            flipStage == 0 -> {
-                faceOverrides.value = visibleTodos.associate { it.id to true }
-                flipStage = 1
-            }
-            flipStage == 1 -> {
-                faceOverrides.value = visibleTodos.associate { it.id to false }
-                flipStage = 2
-            }
-            else -> {
-                faceOverrides.value = emptyMap()
-                flipStage = 0
-            }
-        }
+        // 默认面:未完成是正面、已完成是背面。
+        // 长按 = 一个开关:全在默认面 → 全部翻到背面;有人被单独翻过 → 全部归位。
+        faceOverrides.value = nextAllFaces(
+            current = faceOverrides.value,
+            ids = visibleTodos.map { it.id },
+            defaultFace = { id -> visibleTodos.firstOrNull { it.id == id }?.let { !it.done } ?: true },
+            flippedFace = false,
+        )
     }
 
     // 圆环
@@ -177,7 +183,6 @@ fun TodoScreen(
         if (id == null) flowOf(emptyList()) else repository.observeVersions(id)
     }.collectAsState(initial = emptyList())
     var sheetTopPx by remember { mutableStateOf(0f) }
-    val listState = rememberLazyListState()
 
     // 时间轴要跟得上"现在" —— 一条待办跨过到期时刻,就该从「未到期」挪到「已逾期」。
     // **每秒算一次**,能看到它自己跳过去的那一下。
@@ -206,35 +211,72 @@ fun TodoScreen(
      * **正在操作的那一条用取出时的时间判定**,所以它在手里不会跳段;
      * 列表里其他条目继续按真实时间走。
      */
-    val sections: List<Pair<String, List<Todo>>> = remember(visibleTodos, now, pinnedId, pinnedAt, archiving) {
+    val sections: List<Pair<String, List<Todo>>> = remember(visibleTodos, now, pinnedId, pinnedAt, archiving, archiveGroup) {
         fun reference(todo: Todo): LocalDateTime =
             if (todo.id == pinnedId) pinnedAt else now
 
         val overdue = visibleTodos.filter { it.due != null && it.due.isBefore(reference(it)) }
         val upcoming = visibleTodos.filter { it.due != null && !it.due.isBefore(reference(it)) }
         val noDue = visibleTodos.filter { it.due == null }
+        if (archiving) {
+            // 归档:按归档时间由近到远,分段单位由顶上的「年/月/日/时」决定
+            return@remember visibleTodos
+                .filter { it.archivedAt != null }
+                .sortedByDescending { it.archivedAt }
+                .groupBy { archiveGroup.headerOf(it.archivedAt!!) ?: "" }
+                .toSortedMap(compareByDescending { it })
+                .map { (header, items) -> header to items }
+        }
         buildList {
+            // 排版顺序就是时间轴:过去 → 未来 → 没有时间。
             if (overdue.isNotEmpty()) add(SECTION_OVERDUE to overdue)
             if (upcoming.isNotEmpty()) add(SECTION_UPCOMING to upcoming)
             if (noDue.isNotEmpty()) add(SECTION_NO_DUE to noDue)
         }
     }
 
-    // 打开时**直接从「未到期」开始** —— 已逾期的往上藏着,往下拉才露出来。
-    // 只在第一次有数据时滚一次,之后不再抢用户的位置。
-    var didInitialScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(sections) {
-        if (didInitialScroll || sections.isEmpty()) return@LaunchedEffect
-        var index = 0
-        var found = false
-        for ((header, items) in sections) {
-            if (header == SECTION_UPCOMING) {
-                found = true
-                break
+    /**
+     * 一进来落在哪一段。
+     *
+     * **段序永远是时间轴**(已逾期 → 未到期 → 无日期),但落点按"最该看的那一段"挑:
+     *
+     *   有未到期   → 落在未到期
+     *   没有未到期 → 落在无日期
+     *   都没有     → 落在已逾期
+     *
+     * 所以一条待办都没有日期时,打开就是无日期打头,不会先看到一堆逾期。
+     * 归档态不关心这些,从头开始。
+     */
+    val startIndex = remember(archiving, sections) {
+        if (archiving) {
+            0
+        } else {
+            // 挑"最该看的"那一段:未到期 > 无日期 > 已逾期
+            val target = listOf(SECTION_UPCOMING, SECTION_NO_DUE, SECTION_OVERDUE)
+                .firstOrNull { want -> sections.any { it.first == want } }
+            var index = 0
+            var hit = 0
+            for ((header, items) in sections) {
+                if (header == target) {
+                    hit = index
+                    break
+                }
+                index += 1 + items.size // 一段标题 + 这一段的条目
             }
-            index += 1 + items.size // 一段标题 + 这一段的条目
+            hit
         }
-        listState.scrollToItem(if (found) index else 0)
+    }
+
+    // 换「待办 / 归档」就换一个新的列表状态,直接落在 startIndex 上 —— 不会看见"滚过去"
+    val listState = remember(archiving) {
+        LazyListState(firstVisibleItemIndex = startIndex)
+    }
+
+    // 第一次打开时数据是空的,后来才到 —— 补一次。
+    var didInitialScroll by remember(archiving) { mutableStateOf(false) }
+    LaunchedEffect(sections, archiving) {
+        if (didInitialScroll || sections.isEmpty()) return@LaunchedEffect
+        listState.scrollToItem(startIndex)
         didInitialScroll = true
     }
 
@@ -319,6 +361,13 @@ fun TodoScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
+                if (archiving) {
+                    TimeGroupSelector(
+                        selected = archiveGroup,
+                        onSelect = { archiveGroup = it },
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
                 // 和回收站的「清空」同一种小方块。
                 // 点 = 归档已完成的;长按 = 看归档记录(常用手法,同时把功能藏起来)
                 Text(
@@ -331,7 +380,7 @@ fun TodoScreen(
                         .combinedClickable(
                             onClick = {
                                 if (archiving) {
-                                    archiving = false
+                                    onArchivingChange(false)
                                 } else {
                                     scope.launch {
                                         archivableCount = repository.archivableCount()
@@ -342,7 +391,7 @@ fun TodoScreen(
                             onLongClick = {
                                 // 和长按「今」同一个手感:先震一下再翻
                                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
-                                archiving = !archiving
+                                onArchivingChange(!archiving)
                             },
                         )
                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -380,16 +429,19 @@ fun TodoScreen(
                 ) {
                     sections.forEach { section ->
                         val header = section.first
-                        item(key = "header-$header") {
-                            Text(
-                                text = header,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                // 靠左 —— 和纪念碑谷一样,居中会干扰气泡里的内容
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp),
-                            )
+                        // 「时」这一档不分段,header 是空的 —— 不占那一行,否则顶部空一条
+                        if (header.isNotEmpty()) {
+                            item(key = "header-$header") {
+                                Text(
+                                    text = header,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    // 靠左 —— 和纪念碑谷一样,居中会干扰气泡里的内容
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp),
+                                )
+                            }
                         }
                         items(items = section.second, key = { it.id }) { todo ->
                         TodoBubble(
@@ -440,7 +492,8 @@ fun TodoScreen(
             dimmed = ringTodoId != null,
             onClick = { if (ringTodoId == null) close() },
             searchable = true,
-            onOpenSearch = { if (ringTodoId == null) onOpenSearch() },
+            searchHint = if (archiving) "归档搜索" else "待办搜索",
+            onOpenSearch = { if (ringTodoId == null) onOpenSearch(archiving) },
             vibrate = {
                 vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))
             },

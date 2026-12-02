@@ -83,6 +83,9 @@ class MainActivity : FragmentActivity() {
     private val modeBeforeSearch = mutableStateOf(ViewMode.DAY)
     private val searchScope = mutableStateOf(SearchScope.ACTIVE)
 
+    /** 待办页是不是在归档态。放在 Activity 上,从搜索回来才不会掉回待办列表。 */
+    private val todoArchiving = mutableStateOf(false)
+
     /** 搜索页的输入与分段。同样放在 Activity 上,切后台回来还在。 */
     private val searchQuery = mutableStateOf("")
     private val searchGroup = mutableStateOf(TimeGroup.HOUR)
@@ -179,6 +182,7 @@ class MainActivity : FragmentActivity() {
                     var modeBeforeTrash by this@MainActivity.modeBeforeTrash
                     var modeBeforeSearch by this@MainActivity.modeBeforeSearch
                     var searchScope by this@MainActivity.searchScope
+                    var todoArchiving by this@MainActivity.todoArchiving
 
                     /** 关闭搜索:按钮和返回键走同一条路,行为一致。 */
                     fun closeSearch() {
@@ -314,11 +318,18 @@ class MainActivity : FragmentActivity() {
                         )
 
                         ViewMode.TODO -> TodoScreen(
-                            onExit = { mode = ViewMode.DAY },
+                            archiving = todoArchiving,
+                            onArchivingChange = { todoArchiving = it },
+                            onExit = {
+                                todoArchiving = false
+                                mode = ViewMode.DAY
+                            },
                             onOpenNote = { },
-                            onOpenSearch = {
+                            onOpenSearch = { archived ->
                                 modeBeforeSearch = mode
-                                searchScope = SearchScope.TODO
+                                // 归档态进来的是「归档搜索」,和待办搜索是两个范围
+                                searchScope = if (archived) SearchScope.ARCHIVED else SearchScope.TODO
+                                todoArchiving = archived
                                 mode = ViewMode.SEARCH
                             },
                         )

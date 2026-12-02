@@ -90,8 +90,6 @@ fun NoteBubble(
     onLongPressBack: () -> Unit,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
-    /** 背面画一个回形针(回收站里用)。暂时只画,点了不响应。 */
-    showClip: Boolean = false,
     /** 正面下方额外的按钮(回收站用它放「恢复」「彻底删除」)。 */
     frontActions: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -144,7 +142,7 @@ fun NoteBubble(
                 true
             }
         },
-        back = { NoteBackInfoRow(note, showClip) },
+        back = { NoteBackInfoRow(note) },
         front = {
             FrontFace(
                 note = note,
@@ -164,25 +162,15 @@ fun NoteBubble(
  * 两边各写一遍"看起来一样"的布局,迟早会走样。
  */
 @Composable
-fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
+fun NoteBackInfoRow(note: Note) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelStyle = MaterialTheme.typography.labelSmall
 
-    // 数字开等宽(tnum),否则"15:11:08"和"20:49:22"宽度不同,列就对齐不了
-    val timeStyle = remember(labelStyle) {
-        labelStyle.copy(fontFeatureSettings = "tnum")
-    }
-
-    val timeColumn = remember(measurer, timeStyle, density) {
-        with(density) {
-            measurer.measure(AnnotatedString("00:00:00"), timeStyle).size.width.toDp()
-        }
-    }
-
-    // ×N 和字数各留一个固定宽度的槽 —— 和待办、纪念同一套。
-    // 不留的话,`×3` 和 `×12` 会把后面的「字数」「灰块」挤歪。
+    // 背面**不写时间** —— 创建和最后编辑各是什么时候,编辑记录里都有,
+    // 挤在这一行只会让右边那几个格子离得远。
+    // 现在这条和待办、纪念共用同一套右侧三格:×N ｜ 字数 ｜ 灰块。
     val editSlot = remember(measurer, labelStyle, density) {
         with(density) { measurer.measure(AnnotatedString("×99"), labelStyle).size.width.toDp() }
     }
@@ -194,23 +182,10 @@ fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = note.createdAt.format(TIME_FORMATTER),
-            style = timeStyle,
-            color = muted,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.width(timeColumn),
-        )
-        // 间隔固定,不依赖空格宽度,这样每条记事的保存时间都在同一竖线上
-        Spacer(Modifier.size(BubbleMetrics.SlotGap))
-        Text(
-            text = note.savedAt.format(TIME_FORMATTER),
-            style = timeStyle,
-            color = muted,
-        )
-        // 车位:×N(没改过就空着,但占位)
-        Spacer(Modifier.size(BubbleMetrics.SlotGap))
+        // 记事背面左边没有专属信息,直接推到右边那一组
+        Spacer(Modifier.weight(1f))
+
+        // 右端固定三格:**×N ｜ 字数 ｜ 灰块**
         Box(Modifier.width(editSlot)) {
             if (note.editCount > 0) {
                 // 显示的是**第几版**(含最初那一版):改过 1 次 = ×2。
@@ -221,17 +196,7 @@ fun NoteBackInfoRow(note: Note, showClip: Boolean = false) {
                 )
             }
         }
-        Spacer(Modifier.weight(1f))
-        if (showClip) {
-            // 回形针:表示它和某一天的页面有关。点了暂时不响应。
-            Text(
-                text = "📎",
-                style = labelStyle,
-                color = muted,
-            )
-            Spacer(Modifier.size(BubbleMetrics.SlotGap))
-        }
-        // 车位:字数
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
         Box(Modifier.width(countSlot), contentAlignment = Alignment.CenterEnd) {
             Text(
                 text = charCount(note.content).toString(),

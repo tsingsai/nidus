@@ -2,19 +2,27 @@ package com.nidus.app.ui.model
 
 import java.time.LocalDateTime
 
-/** 搜索范围。三个范围的数据互不相干,不混在一起。 */
-enum class SearchScope {
+/**
+ * 搜索范围。各个范围的数据互不相干,不混在一起。
+ *
+ * [label] 会显示在两处:输入框的占位提示、页面左上角的标签 ——
+ * 让人一眼知道"我在搜什么",而不是搜了半天发现范围不对。
+ */
+enum class SearchScope(val label: String) {
     /** 日视图发起的搜索:只搜还在的记事。 */
-    ACTIVE,
+    ACTIVE("记事搜索"),
 
     /** 回收站发起的搜索:只搜回收站里的。 */
-    TRASH,
+    TRASH("回收站搜索"),
 
     /** 待办页发起的搜索:只搜待办。 */
-    TODO,
+    TODO("待办搜索"),
+
+    /** 归档态发起的搜索:只搜已归档的待办。 */
+    ARCHIVED("归档搜索"),
 
     /** 纪念碑谷发起的搜索:只搜纪念。 */
-    MEMORIAL,
+    MEMORIAL("纪念碑搜索"),
 }
 
 /**
@@ -39,6 +47,8 @@ data class SearchHit(
     val excerptMatchStart: Int,
     val excerptMatchLength: Int,
     val versionLabel: String?,
+    /** 这一条一共有几版命中(含当前内容)。用来显示"共 N 版命中"。 */
+    val matchVersionCount: Int = 1,
     val groupTime: LocalDateTime,
     val note: Note? = null,
     val todo: Todo? = null,

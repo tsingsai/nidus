@@ -82,8 +82,8 @@ class NoteRepository(context: Context) {
         val notes = when (scope) {
             SearchScope.ACTIVE -> dao.allNotes()
             SearchScope.TRASH -> dao.allTrashNotes()
-            // 待办和纪念各走各的仓库,这里只处理记事
-            SearchScope.TODO, SearchScope.MEMORIAL -> emptyList()
+            // 待办、归档、纪念各走各的仓库,这里只处理记事
+            SearchScope.TODO, SearchScope.ARCHIVED, SearchScope.MEMORIAL -> emptyList()
         }
         val editsByNote = dao.allEdits().groupBy { it.ownerId }
 
@@ -92,13 +92,14 @@ class NoteRepository(context: Context) {
             val noteTime = when (scope) {
                 SearchScope.ACTIVE -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.createdAt), zone)
                 SearchScope.TRASH -> LocalDateTime.ofInstant(Instant.ofEpochMilli(entity.deletedAt), zone)
-                SearchScope.TODO, SearchScope.MEMORIAL -> LocalDateTime.now()
+                SearchScope.TODO, SearchScope.ARCHIVED, SearchScope.MEMORIAL -> LocalDateTime.now()
             }
             val note = entity.toNote()
 
             val inCurrent = entity.content.indexOf(keyword, ignoreCase = true)
             if (inCurrent >= 0) {
                 val (excerpt, start) = excerptOf(entity.content, inCurrent, keyword.length)
+                val versions = editsByNote[entity.id].orEmpty()
                 hits += SearchHit(
                     id = note.id,
                     text = note.content,
@@ -106,6 +107,14 @@ class NoteRepository(context: Context) {
                     excerptMatchStart = start,
                     excerptMatchLength = keyword.length,
                     versionLabel = null,
+                    // 当前内容算一版,历史里命中的再累加
+                    // **排除和当前正文相同的那一版**,否则会多数一版:
+                    // 版本表里最后一版就是当前内容,算 1 + 它 会把同一条数两遍
+                    matchVersionCount = 1 +
+                        versions.count {
+                            it.content != entity.content &&
+                                it.content.contains(keyword, ignoreCase = true)
+                        },
                     groupTime = noteTime,
                     note = note,
                 )
@@ -127,6 +136,7 @@ class NoteRepository(context: Context) {
                 excerptMatchStart = start,
                 excerptMatchLength = keyword.length,
                 versionLabel = "第 ${hitIndex + 1} 版",
+                matchVersionCount = versions.count { it.content.contains(keyword, ignoreCase = true) },
                 groupTime = noteTime,
                 note = note,
             )

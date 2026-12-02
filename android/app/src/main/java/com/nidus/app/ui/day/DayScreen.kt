@@ -674,6 +674,7 @@ fun DayScreen(
             dimmed = ringNoteId != null,
             onClick = { if (ringNoteId == null) openTrash() },
             searchable = true,
+            searchHint = "记事搜索",
             onOpenSearch = { if (ringNoteId == null) openSearch() },
             vibrate = {
                 vibrator?.vibrate(VibrationEffect.createOneShot(40, 255))

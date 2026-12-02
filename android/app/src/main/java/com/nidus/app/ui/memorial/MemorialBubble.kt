@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import com.nidus.app.ui.common.Bubble
+import com.nidus.app.ui.common.BubbleMetaRow
 import com.nidus.app.ui.common.BubbleMetrics
 import com.nidus.app.ui.note.MaskBlocks
 import com.nidus.app.ui.model.Memorial
@@ -122,13 +123,13 @@ private fun MemorialBack(memorial: Memorial) {
             modifier = Modifier.width(daysSlot),
         )
 
-        // 车位二:改过几次(含创建那一版)
-        Spacer(Modifier.size(BubbleMetrics.SlotGap))
+        Spacer(Modifier.weight(1f))
+
+        // 右端固定三格:**×N ｜ 字数 ｜ 灰块**,和记事、待办同一次序
         Box(Modifier.width(editSlot)) {
             Text("×${memorial.versions}", style = labelStyle, color = muted)
         }
-
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.size(BubbleMetrics.SlotGap))
 
         // 车位三:字数
         Box(Modifier.width(charSlot), contentAlignment = Alignment.CenterEnd) {
@@ -152,25 +153,12 @@ private fun MemorialFront(
     var hasOverflow by remember(memorial.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth()) {
-        // 第一行:哪一天 + 现在是第几周年;右边空着的位置放倒计时
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "${memorial.month}月${memorial.day}日　现 ${memorial.anniversary(thisYear)} 周年",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFeatureSettings = "tnum",
-                ),
-                color = muted,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = daysFromToday(memorial),
-                style = MaterialTheme.typography.labelSmall,
-                color = muted,
-            )
-        }
+        // 日期 ｜ 现 N 周年 ｜ 倒计时 —— 和待办共用一个控件,两种气泡叠起来三列对齐
+        BubbleMetaRow(
+            date = "${memorial.month}月${memorial.day}日",
+            label = "现 ${memorial.anniversary(thisYear)} 周年",
+            trailing = daysFromToday(memorial),
+        )
         Spacer(Modifier.size(BubbleMetrics.MetaGap))
         Text(
             text = memorial.content,
