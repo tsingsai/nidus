@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import com.nidus.app.data.announce.AnnounceSeenDao
+import com.nidus.app.data.announce.AnnounceSeenEntity
 import com.nidus.app.data.edit.EditEntity
 import com.nidus.app.data.memorial.MemorialDao
 import com.nidus.app.data.memorial.MemorialEntity
@@ -31,8 +33,9 @@ import com.nidus.app.data.todo.TodoEntity
         TodoEntity::class,
         EditEntity::class,
         MemorialEntity::class,
+        AnnounceSeenEntity::class,
     ],
-    version = 15,
+    version = 17,
     exportSchema = false,
 )
 abstract class NidusDatabase : RoomDatabase() {
@@ -42,6 +45,8 @@ abstract class NidusDatabase : RoomDatabase() {
     abstract fun todoDao(): TodoDao
 
     abstract fun memorialDao(): MemorialDao
+
+    abstract fun announceSeenDao(): AnnounceSeenDao
 
     companion object {
         private const val DB_NAME = "nidus_enc.db"

@@ -288,7 +288,8 @@ fun TrashScreen(
                     text = "清空",
                     style = MaterialTheme.typography.labelLarge,
                     color = if (visible.isEmpty()) {
-                        Color.Transparent
+                        // 空的分类里它是灰的,但**仍然在** —— 直接消失会让人以为没有这个功能
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                     } else {
                         MaterialTheme.colorScheme.error
                     },

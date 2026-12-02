@@ -69,9 +69,12 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import com.nidus.app.ui.common.BottomCircleButton
 import com.nidus.app.MainActivity
+import com.nidus.app.data.announce.AnnouncementRepository
+import com.nidus.app.ui.announce.AnnouncementDialog
 import com.nidus.app.data.memorial.MemorialRepository
 import com.nidus.app.ui.memorial.MemorialSheet
 import com.nidus.app.ui.note.NewNoteEditor
+import com.nidus.app.ui.model.Announcement
 import com.nidus.app.ui.model.Note
 import com.nidus.app.ui.note.NoteBubble
 import com.nidus.app.ui.note.NoteEditHistoryDialog
@@ -130,12 +133,38 @@ fun DayScreen(
     val isToday = date == LocalDate.now()
 
     val context = LocalContext.current
+
     val repository = remember { NoteRepository(context) }
     // 换日期就换数据源;remember(date) 保证不会每次重组都重新订阅
     val notesFlow = remember(date) { repository.observeDay(date) }
     val notes by notesFlow.collectAsState(initial = emptyList())
 
     val scope = rememberCoroutineScope()
+    // ---- 公告 ----
+    val announcementRepository = remember { AnnouncementRepository(context) }
+    var announcements by remember { mutableStateOf(emptyList<Announcement>()) }
+    var announceOpen by remember { mutableStateOf(false) }
+
+    // 进日视图时算一次:今天有触发点、而且还没弹过 → 自动弹
+    LaunchedEffect(Unit) {
+        val unseen = announcementRepository.unseen()
+        if (unseen.isNotEmpty() && !announcementRepository.popupShownToday()) {
+            announcementRepository.clearOldPopupMarks()
+            announcementRepository.markPopupShown()
+            announcementRepository.markSeen(unseen)
+            announcements = announcementRepository.all()
+            announceOpen = true
+        }
+    }
+
+    // 手动点「告」:把当前所有消息列出来
+    fun openAnnouncements() {
+        scope.launch {
+            announcements = announcementRepository.all()
+            announceOpen = true
+        }
+    }
+
     val focusManager = LocalFocusManager.current
     val listState = rememberLazyListState()
 
@@ -509,6 +538,7 @@ fun DayScreen(
                         onExportAll = { requestExport() },
                         onRestore = { requestRestore() },
                         onOpenMemorial = { openMemorial() },
+                onOpenAnnouncements = { openAnnouncements() },
                         // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
                         onLongPress = {
                             // 圆环开着时不响应日期长按,避免两个操作同时生效
@@ -726,6 +756,13 @@ fun DayScreen(
         }
 
         // 编辑记录弹窗
+        if (announceOpen) {
+            AnnouncementDialog(
+                announcements = announcements,
+                onDismiss = { announceOpen = false },
+            )
+        }
+
         if (historyNoteId != null) {
             NoteEditHistoryDialog(
                 edits = historyEdits,
@@ -769,6 +806,7 @@ private fun DayHeader(
     onExportAll: () -> Unit,
     onRestore: () -> Unit,
     onOpenMemorial: () -> Unit,
+    onOpenAnnouncements: () -> Unit,
 ) {
     // 手势块只建一次;用 rememberUpdatedState 保证回调里读到的是最新那份
     val currentOnLongPress by rememberUpdatedState(onLongPress)
@@ -803,6 +841,17 @@ private fun DayHeader(
                 },
             )
             Spacer(Modifier.weight(1f))
+            // 「告」:公告入口,和「碑」同一种小方块
+            Text(
+                text = "告",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenAnnouncements)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.size(4.dp))
             // 「碑」入口:暂时用方框里一个字,美术推敲完再换
             Text(
                 text = "碑",

@@ -16,7 +16,7 @@ import com.nidus.app.ui.model.SearchHit
 import com.nidus.app.ui.model.Todo
 
 private val VERSION_DUE: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm:ss")
+    DateTimeFormatter.ofPattern("yyyy年MM月dd日 HH:mm:ss")
 
 /**
  * 待办的数据入口。
@@ -26,6 +26,9 @@ private val VERSION_DUE: DateTimeFormatter =
 class TodoRepository(context: Context) {
 
     private val dao: TodoDao = NidusDatabase.get(context).todoDao()
+
+    /** 当前全部待办(不含回收站)。公告要算一遍,所以给一个挂起版本。 */
+    suspend fun all(): List<Todo> = observeAll().first()
 
     fun observeAll(): Flow<List<Todo>> =
         dao.observeAll().map { list ->
@@ -208,6 +211,18 @@ class TodoRepository(context: Context) {
         val suffix = if (end < text.length) "…" else ""
         return (prefix + text.substring(start, end) + suffix) to
             (prefix.length + (index - start))
+    }
+
+    /** 把已完成的全部归档。 */
+    suspend fun archiveDone() = dao.archiveDone(System.currentTimeMillis())
+
+    suspend fun archivableCount(): Int = dao.archivableCount()
+
+    suspend fun unarchive(id: String) = dao.unarchive(id)
+
+    /** 归档记录:只读,按归档时间倒序。 */
+    fun observeArchived(): Flow<List<Todo>> = dao.observeArchived().map { list ->
+        list.map { entity -> entity.toTodo(versions = dao.editCount(entity.id).coerceAtLeast(1)) }
     }
 
     /** 移入回收站(不是真删)。 */

@@ -20,6 +20,9 @@ class MemorialRepository(context: Context) {
 
     private val dao: MemorialDao = NidusDatabase.get(context).memorialDao()
 
+    /** 当前全部纪念(不含回收站)。 */
+    suspend fun all(): List<Memorial> = observeAll().first()
+
     fun observeAll(): Flow<List<Memorial>> =
         dao.observeAll().map { list ->
             list.map { entity ->

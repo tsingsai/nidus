@@ -35,7 +35,7 @@ import com.nidus.app.ui.common.LabeledRule
 import com.nidus.app.ui.model.NoteEdit
 
 private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
-private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
+private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年MM月dd日")
 
 /**
  * 编辑记录弹窗。长按气泡**背面**打开。

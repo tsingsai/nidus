@@ -3,6 +3,7 @@ package com.nidus.app.ui.todo
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +36,7 @@ import com.nidus.app.ui.model.Todo
 import com.nidus.app.ui.common.dueText
 
 private val TODO_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm:ss")
-private val DUE_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm:ss")
+private val DUE_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年MM月dd日 HH:mm:ss")
 
 /**
  * 待办的气泡。
@@ -187,11 +188,17 @@ private fun TodoFront(
         // 这里只放"还剩多久",具体的年月日时分秒在背面 —— 两个都放会没有重点。
         val remaining = if (todo.done) null else dueText(todo.due, now)
         if (remaining != null) {
-            Text(
-                text = remaining,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // 倒计时靠**右** —— 和纪念正面同一位置,公告里两种气泡并排时才一致
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    text = remaining,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.size(BubbleMetrics.MetaGap))
         }
         Text(

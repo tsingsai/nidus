@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.nidus.app.ui.todo
 
 import android.content.ClipData
@@ -7,7 +9,9 @@ import android.os.Vibrator
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -83,6 +88,12 @@ fun TodoScreen(
     val context = LocalContext.current
     val repository = remember { TodoRepository(context) }
     val todos by remember { repository.observeAll() }.collectAsState(initial = emptyList())
+    val archived by remember { repository.observeArchived() }.collectAsState(initial = emptyList())
+    // 归档态:列表只显示归档的,默认背面;再点一下回到正常列表
+    var archiving by remember { mutableStateOf(false) }
+    var confirmArchive by remember { mutableStateOf(false) }
+    var archivableCount by remember { mutableStateOf(0) }
+    val visibleTodos = if (archiving) archived else todos
     val scope = rememberCoroutineScope()
 
     // 滑入 / 滑出。验证在切换页面之前就做完了(见 DayScreen 的 openTodo),
@@ -111,7 +122,8 @@ fun TodoScreen(
     // 长按 + 的三段:0 默认、1 全正面、2 全背面
     var flipStage by remember { mutableStateOf(0) }
 
-    fun faceOf(todo: Todo): Boolean = faceOverrides.value[todo.id] ?: !todo.done
+    fun faceOf(todo: Todo): Boolean =
+        faceOverrides.value[todo.id] ?: (if (archiving) false else !todo.done)
 
     fun cycleFaces() {
         when {
@@ -119,12 +131,17 @@ fun TodoScreen(
             flipStage == 0 && faceOverrides.value.isNotEmpty() -> {
                 faceOverrides.value = emptyMap()
             }
+            flipStage == 0 && archiving -> {
+                // 归档态默认就是背面,第一次长按仍然"全背面" —— 和默认态同构
+                faceOverrides.value = visibleTodos.associate { it.id to false }
+                flipStage = 1
+            }
             flipStage == 0 -> {
-                faceOverrides.value = todos.associate { it.id to true }
+                faceOverrides.value = visibleTodos.associate { it.id to true }
                 flipStage = 1
             }
             flipStage == 1 -> {
-                faceOverrides.value = todos.associate { it.id to false }
+                faceOverrides.value = visibleTodos.associate { it.id to false }
                 flipStage = 2
             }
             else -> {
@@ -189,13 +206,13 @@ fun TodoScreen(
      * **正在操作的那一条用取出时的时间判定**,所以它在手里不会跳段;
      * 列表里其他条目继续按真实时间走。
      */
-    val sections: List<Pair<String, List<Todo>>> = remember(todos, now, pinnedId, pinnedAt) {
+    val sections: List<Pair<String, List<Todo>>> = remember(visibleTodos, now, pinnedId, pinnedAt, archiving) {
         fun reference(todo: Todo): LocalDateTime =
             if (todo.id == pinnedId) pinnedAt else now
 
-        val overdue = todos.filter { it.due != null && it.due.isBefore(reference(it)) }
-        val upcoming = todos.filter { it.due != null && !it.due.isBefore(reference(it)) }
-        val noDue = todos.filter { it.due == null }
+        val overdue = visibleTodos.filter { it.due != null && it.due.isBefore(reference(it)) }
+        val upcoming = visibleTodos.filter { it.due != null && !it.due.isBefore(reference(it)) }
+        val noDue = visibleTodos.filter { it.due == null }
         buildList {
             if (overdue.isNotEmpty()) add(SECTION_OVERDUE to overdue)
             if (upcoming.isNotEmpty()) add(SECTION_UPCOMING to upcoming)
@@ -298,9 +315,37 @@ fun TodoScreen(
                     .padding(horizontal = PageMetrics.HeaderH, vertical = PageMetrics.HeaderV),
             ) {
                 Text(
-                    text = "待办",
+                    text = if (archiving) "归档" else "待办",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.CenterStart),
+                )
+                // 和回收站的「清空」同一种小方块。
+                // 点 = 归档已完成的;长按 = 看归档记录(常用手法,同时把功能藏起来)
+                Text(
+                    text = if (archiving) "返回" else "归档",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(RoundedCornerShape(6.dp))
+                        .combinedClickable(
+                            onClick = {
+                                if (archiving) {
+                                    archiving = false
+                                } else {
+                                    scope.launch {
+                                        archivableCount = repository.archivableCount()
+                                        if (archivableCount > 0) confirmArchive = true
+                                    }
+                                }
+                            },
+                            onLongClick = {
+                                // 和长按「今」同一个手感:先震一下再翻
+                                vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
+                                archiving = !archiving
+                            },
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
             HorizontalDivider(
@@ -406,10 +451,16 @@ fun TodoScreen(
         )
 
         BottomCircleButton(
-            text = "+",
-            fontSize = 26.sp,
+            text = if (archiving) "今" else "+",
+            // 「+」要大,「今」用正常字号 —— 同一个按钮,两种字符的视觉重量不一样
+            fontSize = if (archiving) 18.sp else 26.sp,
             dimmed = ringTodoId != null,
-            onClick = { if (ringTodoId == null) creating = true },
+            onClick = {
+                if (ringTodoId == null) {
+                    // 归档是只读的,不能新建 —— 这个位置换成「今」,点它回到正常列表
+                    if (archiving) close() else creating = true
+                }
+            },
             onLongPress = {
                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
                 cycleFaces()
@@ -443,6 +494,14 @@ fun TodoScreen(
             NoteEditHistoryDialog(
                 edits = historyVersions,
                 onDismiss = { historyTodoId = null },
+                // 气泡上的时间信息太多,这里补一句"这条的到期是什么",省得靠回忆
+                subtitle = visibleTodos.firstOrNull { it.id == historyTodoId }?.let { todo ->
+                    todo.due?.let { due ->
+                        "到期 " + due.format(
+                            java.time.format.DateTimeFormatter.ofPattern("yyyy年MM月dd日 HH:mm:ss")
+                        )
+                    } ?: "没有到期时间"
+                },
             )
         }
 
@@ -475,7 +534,26 @@ fun TodoScreen(
         }
 
         // 删除确认:待办不进回收站,删掉就找不回来了
-        purgeTarget?.let { target ->
+        if (confirmArchive) {
+        AlertDialog(
+            onDismissRequest = { confirmArchive = false },
+            title = { Text("归档已完成的待办？") },
+            text = { Text("会把 $archivableCount 条已完成的移出列表，之后可以在归档里查到。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmArchive = false
+                        scope.launch { repository.archiveDone() }
+                    },
+                ) { Text("归档") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmArchive = false }) { Text("取消") }
+            },
+        )
+    }
+
+    purgeTarget?.let { target ->
             AlertDialog(
                 onDismissRequest = { purgeTarget = null },
                 title = { Text("删除这条待办？") },

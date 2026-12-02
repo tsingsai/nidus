@@ -152,14 +152,25 @@ private fun MemorialFront(
     var hasOverflow by remember(memorial.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth()) {
-        // 第一行:哪一天 + 现在是第几周年。日期每条都标,不靠段标题。
-        Text(
-            text = "${memorial.month}月${memorial.day}日　现 ${memorial.anniversary(thisYear)} 周年",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFeatureSettings = "tnum",
-            ),
-            color = muted,
-        )
+        // 第一行:哪一天 + 现在是第几周年;右边空着的位置放倒计时
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${memorial.month}月${memorial.day}日　现 ${memorial.anniversary(thisYear)} 周年",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                color = muted,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = daysFromToday(memorial),
+                style = MaterialTheme.typography.labelSmall,
+                color = muted,
+            )
+        }
         Spacer(Modifier.size(BubbleMetrics.MetaGap))
         Text(
             text = memorial.content,

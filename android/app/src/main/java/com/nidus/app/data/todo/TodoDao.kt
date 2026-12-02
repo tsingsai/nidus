@@ -19,12 +19,27 @@ import com.nidus.app.data.edit.EditEntity
 abstract class TodoDao {
 
     @Query(
-        "SELECT * FROM todo WHERE deleted_at = 0 ORDER BY " +
+        "SELECT * FROM todo WHERE deleted_at = 0 AND archived_at = 0 ORDER BY " +
             "CASE WHEN due = 0 THEN 1 ELSE 0 END ASC, " +
             "due ASC, " +
             "created_at DESC"
     )
     abstract fun observeAll(): Flow<List<TodoEntity>>
+
+    /** 已归档的,最近归档的在前。 */
+    @Query("SELECT * FROM todo WHERE deleted_at = 0 AND archived_at > 0 ORDER BY archived_at DESC")
+    abstract fun observeArchived(): Flow<List<TodoEntity>>
+
+    /** 把已完成的全部归档。已经归档过的不动。 */
+    @Query("UPDATE todo SET archived_at = :at WHERE done = 1 AND archived_at = 0 AND deleted_at = 0")
+    abstract suspend fun archiveDone(at: Long)
+
+    /** 归档态里恢复回列表。 */
+    @Query("UPDATE todo SET archived_at = 0 WHERE id = :id")
+    abstract suspend fun unarchive(id: String)
+
+    @Query("SELECT COUNT(*) FROM todo WHERE done = 1 AND archived_at = 0 AND deleted_at = 0")
+    abstract suspend fun archivableCount(): Int
 
     /** 回收站里的待办,最近删的在前。 */
     @Query("SELECT * FROM todo WHERE deleted_at > 0 ORDER BY deleted_at DESC")
