@@ -267,17 +267,14 @@ fun TodoScreen(
         }
     }
 
-    // 换「待办 / 归档」就换一个新的列表状态,直接落在 startIndex 上 —— 不会看见"滚过去"
-    val listState = remember(archiving) {
-        LazyListState(firstVisibleItemIndex = startIndex)
-    }
-
-    // 第一次打开时数据是空的,后来才到 —— 补一次。
-    var didInitialScroll by remember(archiving) { mutableStateOf(false) }
-    LaunchedEffect(sections, archiving) {
-        if (didInitialScroll || sections.isEmpty()) return@LaunchedEffect
-        listState.scrollToItem(startIndex)
-        didInitialScroll = true
+    // 列表状态在**数据到位那一刻**才建,直接把起始位置给进去 ——
+    // 不再"先画出来再滚过去",所以看不到上面那截已逾期。
+    //
+    // 键里带 sections.isNotEmpty():第一次是空,数据到了会重建一次并落对位置;
+    // 之后再变(新建、勾掉)不会再重建,不会抢用户的位置。
+    val hasSections = sections.isNotEmpty()
+    val listState = remember(archiving, hasSections) {
+        LazyListState(firstVisibleItemIndex = if (archiving) 0 else startIndex)
     }
 
     // 停在「复制」够久 → 升级成「导出」。删除已经是一级动作,不用停了

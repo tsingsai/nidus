@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
@@ -80,7 +81,12 @@ class MainActivity : FragmentActivity() {
     private val modeBeforeTrash = mutableStateOf(ViewMode.DAY)
 
     /** 进搜索之前在哪一层;关闭搜索要回到那里。 */
-    private val modeBeforeSearch = mutableStateOf(ViewMode.DAY)
+    /**
+     * 搜索是**盖在当前页上面的一层**,不是另一页。
+     *
+     * 关掉时底下的页面从头到尾没被拆掉 —— 不留进场动画、滚动位置和翻面状态都还在。
+     */
+    private val searchOpen = mutableStateOf(false)
     private val searchScope = mutableStateOf(SearchScope.ACTIVE)
 
     /** 待办页是不是在归档态。放在 Activity 上,从搜索回来才不会掉回待办列表。 */
@@ -180,7 +186,7 @@ class MainActivity : FragmentActivity() {
                     var currentMonth by this@MainActivity.currentMonth
                     var currentYear by this@MainActivity.currentYear
                     var modeBeforeTrash by this@MainActivity.modeBeforeTrash
-                    var modeBeforeSearch by this@MainActivity.modeBeforeSearch
+                    var searchOpen by this@MainActivity.searchOpen
                     var searchScope by this@MainActivity.searchScope
                     var todoArchiving by this@MainActivity.todoArchiving
 
@@ -189,14 +195,15 @@ class MainActivity : FragmentActivity() {
                         searchQuery.value = ""
                         searchGroup.value = TimeGroup.HOUR
                         searchHits.value = emptyList()
-                        mode = modeBeforeSearch
+                        searchOpen = false
                     }
 
                     // 返回键沿着层级往回退:年 → 月 → 日 → 退出;回收站退回日视图
                     BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
                     BackHandler(enabled = mode == ViewMode.TRASH) { mode = modeBeforeTrash }
-                    BackHandler(enabled = mode == ViewMode.SEARCH) { closeSearch() }
+                    // 搜索浮层自己的返回键在下面对应位置注册 ——
+                    // BackHandler 是"后注册的优先",放在这里会被底下页面的处理器抢走
                     BackHandler(enabled = mode == ViewMode.TODO) { mode = ViewMode.DAY }
                     BackHandler(enabled = mode == ViewMode.MEMORIAL) { mode = ViewMode.DAY }
 
@@ -219,6 +226,7 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
+                    Box(Modifier.fillMaxSize()) {
                     when (mode) {
                         ViewMode.DAY -> DayScreen(
                             date = currentDate,
@@ -230,9 +238,8 @@ class MainActivity : FragmentActivity() {
                                 mode = ViewMode.TRASH
                             },
                             onOpenSearch = {
-                                modeBeforeSearch = mode
                                 searchScope = SearchScope.ACTIVE
-                                mode = ViewMode.SEARCH
+                                searchOpen = true
                             },
                             onOpenTodo = { mode = ViewMode.TODO },
                             onOpenMemorial = { mode = ViewMode.MEMORIAL },
@@ -300,22 +307,13 @@ class MainActivity : FragmentActivity() {
                                 mode = ViewMode.DAY
                             },
                             onOpenSearch = {
-                                modeBeforeSearch = mode
                                 searchScope = SearchScope.TRASH
-                                mode = ViewMode.SEARCH
+                                searchOpen = true
                             },
                         )
 
-                        ViewMode.SEARCH -> SearchScreen(
-                            scope = searchScope,
-                            query = searchQuery.value,
-                            onQueryChange = { searchQuery.value = it },
-                            group = searchGroup.value,
-                            onGroupChange = { searchGroup.value = it },
-                            hits = searchHits.value,
-                            onHitsChange = { searchHits.value = it },
-                            onClose = { closeSearch() },
-                        )
+                        // 搜索不再是一个 mode —— 它是盖在上面的浮层(见 when 之后)
+                        ViewMode.SEARCH -> Unit
 
                         ViewMode.TODO -> TodoScreen(
                             archiving = todoArchiving,
@@ -326,23 +324,38 @@ class MainActivity : FragmentActivity() {
                             },
                             onOpenNote = { },
                             onOpenSearch = { archived ->
-                                modeBeforeSearch = mode
                                 // 归档态进来的是「归档搜索」,和待办搜索是两个范围
                                 searchScope = if (archived) SearchScope.ARCHIVED else SearchScope.TODO
                                 todoArchiving = archived
-                                mode = ViewMode.SEARCH
+                                searchOpen = true
                             },
                         )
 
                         ViewMode.MEMORIAL -> MemorialScreen(
                             onExit = { mode = ViewMode.DAY },
                             onOpenSearch = {
-                                modeBeforeSearch = mode
                                 searchScope = SearchScope.MEMORIAL
-                                mode = ViewMode.SEARCH
+                                searchOpen = true
                             },
                         )
                     }
+
+                    // 搜索盖在这一层上面,底下的页面不拆不重建
+                    if (searchOpen) {
+                        // **在这里注册**才能压过底下的页面:BackHandler 后注册的优先
+                        BackHandler { closeSearch() }
+                        SearchScreen(
+                            scope = searchScope,
+                            query = searchQuery.value,
+                            onQueryChange = { searchQuery.value = it },
+                            group = searchGroup.value,
+                            onGroupChange = { searchGroup.value = it },
+                            hits = searchHits.value,
+                            onHitsChange = { searchHits.value = it },
+                            onClose = { closeSearch() },
+                        )
+                    }
+                    }   // Box 结束
                     }
                 }
             }
