@@ -5,51 +5,55 @@ import com.nidus.app.data.db.NidusDatabase
 import com.nidus.app.data.memorial.MemorialRepository
 import com.nidus.app.data.todo.TodoRepository
 import com.nidus.app.ui.model.Announcement
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
 /**
  * 公告的计算。
  *
- * **不存公告本身** —— 每次从待办和纪念实时算:
+ * **公告本身不落库** —— 每次从待办和纪念实时算。
+ * 库里只记"哪一条已经弹过",避免同一条反复弹。
  *
- *   待办   到期前 30 / 21 / 7 / 1 天提醒;**已逾期、已完成、没设日期的不提醒**
- *   纪念   距那一天 30 / 7 / 1 天提醒
+ * 档位 **21 / 7 / 1**:
  *
- * **档位是区间**:剩余天数 ≤ 30 归「30 档」,≤ 7 归「7 档」,取满足的最严一档。
- * 这样"白天才刚变成 7 天"的消息,第二天仍在这一档里,不会因为错过那一天而消失。
+ *   21 档   剩余 ≤ 21 天 —— 只在公告页里能看到,不弹
+ *   7 档    剩余 ≤ 7 天  —— 弹
+ *   1 档    剩余 ≤ 24 小时且未到期 —— 弹(按真实时间,不是按天)
+ *
+ * **档位是区间**:剩 6 天仍算 7 档。这样"白天才刚落入某一档"的消息,
+ * 第二天还在这一档里,不会因为当天弹过就消失。
+ *
+ * 不提醒:已完成、已逾期、没设日期。
  */
 class AnnouncementRepository(context: Context) {
 
-    private val db = NidusDatabase.get(context)
-    private val dao = db.announceSeenDao()
+    private val dao = NidusDatabase.get(context).announceSeenDao()
     private val todoRepository = TodoRepository(context)
     private val memorialRepository = MemorialRepository(context)
 
     /**
-     * 算出现在所有的公告,不管看没看过。
+     * 现在处于 21 / 7 / 1 档的全部条目。
      *
-     * 排序:天数少的在前(1 天比 30 天急);同一天数时待办在前。
+     * 排序:天数少的在前;同一天数时待办在前。
      */
-    suspend fun all(today: LocalDate = LocalDate.now()): List<Announcement> {
+    suspend fun all(now: LocalDateTime = LocalDateTime.now()): List<Announcement> {
+        val today = now.toLocalDate()
         val result = ArrayList<Announcement>()
 
         todoRepository.all().forEach { todo ->
             if (todo.done) return@forEach
             val due = todo.due ?: return@forEach
             val days = ChronoUnit.DAYS.between(today, due.toLocalDate()).toInt()
+            // 逾期不提醒
             if (days < 0) return@forEach
-            // 按**区间**分档:6 天仍然算「7 天档」。白天才刚落入某一档的消息,
-            // 第二天还在这一档里,不会因为早上那次弹窗没带上它而丢掉。
-            //
-            // 例外:**「1 天档」按真实时间算**。30/21/7 这种长档位对时刻不敏感,
-            // 但"还剩不到一天"必须准 —— 差几个小时是两回事。
-            val hoursLeft = java.time.Duration.between(
-                java.time.LocalDateTime.now(),
-                due,
-            ).toHours()
+
+            val hoursLeft = Duration.between(now, due).toHours()
             val milestone = when {
+                // 1 档按真实时间:还剩不到一天
                 hoursLeft in 0..24 -> 1
                 else -> TODO_MILESTONES.firstOrNull { days <= it } ?: return@forEach
             }
@@ -57,6 +61,7 @@ class AnnouncementRepository(context: Context) {
                 key = "todo:${todo.id}:$milestone",
                 kind = Announcement.Kind.TODO,
                 daysLeft = days,
+                milestone = milestone,
                 todo = todo,
             )
         }
@@ -71,6 +76,7 @@ class AnnouncementRepository(context: Context) {
                 key = "memorial:${memorial.id}:$milestone",
                 kind = Announcement.Kind.MEMORIAL,
                 daysLeft = days,
+                milestone = milestone,
                 memorial = memorial,
             )
         }
@@ -78,30 +84,59 @@ class AnnouncementRepository(context: Context) {
         return result.sortedWith(compareBy({ it.daysLeft }, { it.kind.ordinal }))
     }
 
-    /** 今天还没看过的那几条。 */
-    suspend fun unseen(today: LocalDate = LocalDate.now()): List<Announcement> {
-        val seen = dao.allKeys().toHashSet()
-        return all(today).filter { it.key !in seen }
+    /** 7 天内要到来的 —— 单击「告」和公告页的默认视图都用这一份。 */
+    suspend fun within7(now: LocalDateTime = LocalDateTime.now()): List<Announcement> =
+        all(now).filter { it.daysLeft <= 7 }
+
+    /**
+     * 这次该弹的:7 档和 1 档里**还没弹过**的。
+     *
+     * 21 档不弹,只在公告页里看。
+     */
+    suspend fun newlyPopped(now: LocalDateTime = LocalDateTime.now()): List<Announcement> {
+        val popped = dao.allKeys().toHashSet()
+        return all(now)
+            .filter { it.milestone != 21 && it.key !in popped }
+            .sortedWith(compareBy({ it.daysLeft }, { it.kind.ordinal }))
     }
 
-    suspend fun markSeen(items: List<Announcement>) {
-        val now = System.currentTimeMillis()
-        items.forEach { dao.markSeen(AnnounceSeenEntity(it.key, now)) }
+    /** 记下"这些已经弹过"。 */
+    suspend fun markPopped(items: List<Announcement>) {
+        val at = System.currentTimeMillis()
+        items.forEach { dao.markSeen(AnnounceSeenEntity(it.key, at)) }
     }
 
-    /** 今天的弹窗弹过没有。 */
-    suspend fun popupShownToday(today: LocalDate = LocalDate.now()): Boolean =
-        ("popup:$today") in dao.allKeys()
-
-    suspend fun markPopupShown(today: LocalDate = LocalDate.now()) {
-        dao.markSeen(AnnounceSeenEntity("popup:$today", System.currentTimeMillis()))
+    /**
+     * 「告」按钮上的红点数字,跟着待办的变化实时更新。
+     *
+     * 只数**7 天内、未完成、有日期**的待办;纪念不计入。
+     */
+    fun observeRedDot(now: LocalDateTime = LocalDateTime.now()): Flow<Int> {
+        val today = now.toLocalDate()
+        return todoRepository.observeAll().map { list ->
+            list.count { todo ->
+                val due = todo.due
+                !todo.done && due != null &&
+                    ChronoUnit.DAYS.between(today, due.toLocalDate()).toInt() in 0..7
+            }
+        }
     }
 
-    /** 清掉历史的"弹过"记录,免得表一直长。 */
-    suspend fun clearOldPopupMarks() = dao.clearPopupMarks()
+    /**
+     * 「告」按钮上的红点数字:同一件事的挂起版本(一次性算)。
+     */
+    suspend fun redDotCount(now: LocalDateTime = LocalDateTime.now()): Int {
+        val today = now.toLocalDate()
+        return todoRepository.all().count { todo ->
+            val due = todo.due
+            !todo.done && due != null &&
+                ChronoUnit.DAYS.between(today, due.toLocalDate()).toInt() in 0..7
+        }
+    }
 
     companion object {
-        val TODO_MILESTONES = setOf(30, 21, 7, 1)
-        val MEMORIAL_MILESTONES = setOf(30, 7, 1)
+        /** 待办与纪念共用同一组档位。 */
+        val TODO_MILESTONES = listOf(21, 7, 1)
+        val MEMORIAL_MILESTONES = listOf(21, 7, 1)
     }
 }

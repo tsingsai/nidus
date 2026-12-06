@@ -24,6 +24,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import com.nidus.app.ui.lock.AppLockScreen
 import com.nidus.app.data.backup.Backup
+import com.nidus.app.ui.announce.AnnouncementScreen
 import com.nidus.app.ui.day.DayScreen
 import com.nidus.app.ui.memorial.MemorialScreen
 import com.nidus.app.ui.day.MonthScreen
@@ -87,6 +88,9 @@ class MainActivity : FragmentActivity() {
      * 关掉时底下的页面从头到尾没被拆掉 —— 不留进场动画、滚动位置和翻面状态都还在。
      */
     private val searchOpen = mutableStateOf(false)
+
+    /** 公告页:和搜索一样,是盖在当前页上的一层。 */
+    private val announceOpen = mutableStateOf(false)
     private val searchScope = mutableStateOf(SearchScope.ACTIVE)
 
     /** 待办页是不是在归档态。放在 Activity 上,从搜索回来才不会掉回待办列表。 */
@@ -187,6 +191,7 @@ class MainActivity : FragmentActivity() {
                     var currentYear by this@MainActivity.currentYear
                     var modeBeforeTrash by this@MainActivity.modeBeforeTrash
                     var searchOpen by this@MainActivity.searchOpen
+                    var announceOpen by this@MainActivity.announceOpen
                     var searchScope by this@MainActivity.searchScope
                     var todoArchiving by this@MainActivity.todoArchiving
 
@@ -242,6 +247,7 @@ class MainActivity : FragmentActivity() {
                                 searchOpen = true
                             },
                             onOpenTodo = { mode = ViewMode.TODO },
+                            onOpenAnnouncements = { announceOpen = true },
                             onOpenMemorial = { mode = ViewMode.MEMORIAL },
                             onRequestExport = { passphrase ->
                                 pendingPassphrase = passphrase
@@ -353,6 +359,18 @@ class MainActivity : FragmentActivity() {
                             hits = searchHits.value,
                             onHitsChange = { searchHits.value = it },
                             onClose = { closeSearch() },
+                        )
+                    }
+                    // 公告页:同样盖在上面,底下的页面不拆
+                    if (announceOpen) {
+                        BackHandler { announceOpen = false }
+                        AnnouncementScreen(
+                            onClose = { announceOpen = false },
+                            onJumpToToday = {
+                                announceOpen = false
+                                mode = ViewMode.DAY
+                                currentDate = LocalDate.now()
+                            },
                         )
                     }
                     }   // Box 结束

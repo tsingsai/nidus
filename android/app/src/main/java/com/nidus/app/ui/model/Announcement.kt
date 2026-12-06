@@ -12,6 +12,8 @@ data class Announcement(
     val kind: Kind,
     /** 还有几天到那个提醒点。 */
     val daysLeft: Int,
+    /** 落在哪一档:21 / 7 / 1。21 档只进公告页,不弹。 */
+    val milestone: Int = 21,
     val todo: Todo? = null,
     val memorial: Memorial? = null,
 ) {

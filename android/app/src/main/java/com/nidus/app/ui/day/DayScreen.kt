@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.nidus.app.ui.day
 
 import android.content.ClipData
@@ -8,6 +10,7 @@ import android.os.Vibrator
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,7 +74,7 @@ import java.time.ZoneId
 import com.nidus.app.ui.common.BottomCircleButton
 import com.nidus.app.MainActivity
 import com.nidus.app.data.announce.AnnouncementRepository
-import com.nidus.app.ui.announce.AnnouncementDialog
+import com.nidus.app.ui.announce.AnnouncementSheet
 import com.nidus.app.data.memorial.MemorialRepository
 import com.nidus.app.ui.memorial.MemorialSheet
 import com.nidus.app.ui.note.NewNoteEditor
@@ -121,6 +125,9 @@ fun DayScreen(
     onOpenSearch: () -> Unit,
     onOpenTodo: () -> Unit,
     onOpenMemorial: () -> Unit,
+
+    /** 长按「告」-> 打开公告页(覆盖层,由 MainActivity 管)。 */
+    onOpenAnnouncements: () -> Unit,
     onRequestExport: (String) -> Unit,
     /** 用户选好、但还没输口令的备份文件;非空时弹口令框。 */
     pendingRestoreFile: Uri?,
@@ -142,26 +149,29 @@ fun DayScreen(
     val scope = rememberCoroutineScope()
     // ---- 公告 ----
     val announcementRepository = remember { AnnouncementRepository(context) }
-    var announcements by remember { mutableStateOf(emptyList<Announcement>()) }
-    var announceOpen by remember { mutableStateOf(false) }
+    /** 弹窗里的条目;null = 不显示弹窗。 */
+    var announceSheet by remember { mutableStateOf<List<Announcement>?>(null) }
+    /** 弹窗标题:自动弹写「有新的事」,手点写「7 天内」。 */
+    var announceTitle by remember { mutableStateOf("7 天内") }
+    /** 「告」上的红点数字,跟着待办实时变。 */
+    val redDot by remember { announcementRepository.observeRedDot() }
+        .collectAsState(initial = 0)
 
-    // 进日视图时算一次:今天有触发点、而且还没弹过 → 自动弹
+    // 进日视图时算一次:有**新进入 7 天窗口**的条目 -> 自动弹(只列新增的)
     LaunchedEffect(Unit) {
-        val unseen = announcementRepository.unseen()
-        if (unseen.isNotEmpty() && !announcementRepository.popupShownToday()) {
-            announcementRepository.clearOldPopupMarks()
-            announcementRepository.markPopupShown()
-            announcementRepository.markSeen(unseen)
-            announcements = announcementRepository.all()
-            announceOpen = true
+        val fresh = announcementRepository.newlyPopped()
+        if (fresh.isNotEmpty()) {
+            announcementRepository.markPopped(fresh)
+            announceTitle = "有新的事"
+            announceSheet = fresh
         }
     }
 
-    // 手动点「告」:把当前所有消息列出来
+    // 手动单击「告」:列出 7 天内要到来的全部
     fun openAnnouncements() {
         scope.launch {
-            announcements = announcementRepository.all()
-            announceOpen = true
+            announceTitle = "7 天内"
+            announceSheet = announcementRepository.within7()
         }
     }
 
@@ -539,6 +549,8 @@ fun DayScreen(
                         onRestore = { requestRestore() },
                         onOpenMemorial = { openMemorial() },
                 onOpenAnnouncements = { openAnnouncements() },
+                onOpenAnnouncementPage = onOpenAnnouncements,
+                redDot = redDot,
                         // 长按到阈值先震一下,表示按对了位置(与规格 §5.7 一致)
                         onLongPress = {
                             // 圆环开着时不响应日期长按,避免两个操作同时生效
@@ -756,11 +768,16 @@ fun DayScreen(
             )
         }
 
-        // 编辑记录弹窗
-        if (announceOpen) {
-            AnnouncementDialog(
-                announcements = announcements,
-                onDismiss = { announceOpen = false },
+        // 公告弹窗:自动弹时是新进入窗口的,手点时是 7 天内全部
+        announceSheet?.let { items ->
+            AnnouncementSheet(
+                announcements = items,
+                title = announceTitle,
+                onOpenAll = {
+                    announceSheet = null
+                    onOpenAnnouncements()
+                },
+                onDismiss = { announceSheet = null },
             )
         }
 
@@ -807,7 +824,11 @@ private fun DayHeader(
     onExportAll: () -> Unit,
     onRestore: () -> Unit,
     onOpenMemorial: () -> Unit,
+    /** 单击「告」:弹窗,看 7 天内 */
     onOpenAnnouncements: () -> Unit,
+    /** 长按「告」:公告页 */
+    onOpenAnnouncementPage: () -> Unit,
+    redDot: Int = 0,
 ) {
     // 手势块只建一次;用 rememberUpdatedState 保证回调里读到的是最新那份
     val currentOnLongPress by rememberUpdatedState(onLongPress)
@@ -842,16 +863,34 @@ private fun DayHeader(
                 },
             )
             Spacer(Modifier.weight(1f))
-            // 「告」:公告入口,和「碑」同一种小方块
-            Text(
-                text = "告",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onOpenAnnouncements)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
+            // 「告」:单击看 7 天内的弹窗,长按进公告页;右上角挂红点数字
+            Box {
+                Text(
+                    text = "告",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .combinedClickable(
+                            onClick = onOpenAnnouncements,
+                            onLongClick = onOpenAnnouncementPage,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                if (redDot > 0) {
+                    Text(
+                        text = if (redDot > 99) "99+" else redDot.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onError,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 6.dp, y = (-6).dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.error)
+                            .padding(horizontal = 4.dp),
+                    )
+                }
+            }
             Spacer(Modifier.size(4.dp))
             // 「碑」入口:暂时用方框里一个字,美术推敲完再换
             Text(

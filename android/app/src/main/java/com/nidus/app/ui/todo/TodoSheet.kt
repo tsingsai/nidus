@@ -73,7 +73,7 @@ private val SHEET_DUE: DateTimeFormatter =
  *
  * 日期和时间是**分开的两块**:
  *   日期 —— 快捷项(全部是加 N 天)+ 自定义
- *   时间 —— 时 / 分 / 秒 三列,默认 12:00:00
+ *   时间 —— 时 / 分 / 秒 三列,默认取**打开这张卡片的时刻**,方便直接加减
  *
  * 上下两条边界都是量出来的(见调用方传进来的 [topInsetPx])。
  */
@@ -96,8 +96,9 @@ fun TodoSheet(
     val context = LocalContext.current
     var text by remember(initialText) { mutableStateOf(initialText) }
     var date by remember(initialDue) { mutableStateOf(initialDue?.toLocalDate()) }
-    var hour by remember(initialDue) { mutableStateOf(initialDue?.hour ?: 12) }
-    var minute by remember(initialDue) { mutableStateOf(initialDue?.minute ?: 0) }
+    val openedAt = remember { LocalDateTime.now() }
+    var hour by remember(initialDue) { mutableStateOf(initialDue?.hour ?: openedAt.hour) }
+    var minute by remember(initialDue) { mutableStateOf(initialDue?.minute ?: openedAt.minute) }
     var second by remember(initialDue) { mutableStateOf(initialDue?.second ?: 0) }
     // 这个日期是不是用日历挑的(不在快捷项里)—— 决定「自定义」那个按钮高不高亮
     var exactPicked by remember(initialDue) {
@@ -234,7 +235,19 @@ fun TodoSheet(
 
             Spacer(Modifier.size(10.dp))
             Text(
-                text = date?.format(SHEET_DUE) ?: "不设日期",
+                // 周几后面再补一句"还有几天" —— 挑日子时最想知道的是远近
+                text = date?.let { d ->
+                    val days = java.time.temporal.ChronoUnit.DAYS.between(
+                        LocalDate.now(),
+                        d,
+                    )
+                    val tail = when {
+                        days > 0 -> " · $days 天后"
+                        days == 0L -> " · 今天"
+                        else -> " · 已过 ${-days} 天"
+                    }
+                    d.format(SHEET_DUE) + tail
+                } ?: "不设日期",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
