@@ -35,10 +35,9 @@ import com.nidus.app.ui.common.BubbleMetrics
 import com.nidus.app.ui.common.shortDate
 import com.nidus.app.ui.note.MaskBlocks
 import com.nidus.app.ui.model.Todo
-import com.nidus.app.ui.common.dueText
+import com.nidus.app.ui.common.todoCountdown
 
 private val TODO_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm:ss")
-private val DUE_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年MM月dd日 HH:mm:ss")
 
 /**
  * 待办的气泡。
@@ -103,7 +102,6 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelStyle = MaterialTheme.typography.labelSmall
-    val timeStyle = remember(labelStyle) { labelStyle.copy(fontFeatureSettings = "tnum") }
 
     // 背面是一条被切成若干**固定车位**的行:每个槽宽度不随内容有无而变,
     // 这样不同待办之间的列能对齐 —— 有 ×N 的、没 ×N 的、已完成的,位置都对得上。
@@ -113,12 +111,6 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
     val doneSlot = remember(measurer, labelStyle, density) {
         with(density) { measurer.measure(AnnotatedString("已完成"), labelStyle).size.width.toDp() }
     }
-    // 到期那一格也定宽:不然"不设日期"比完整时间短,后面的「已完成」就跟别人对不齐
-    val dueSlot = remember(measurer, timeStyle, density) {
-        with(density) {
-            measurer.measure(AnnotatedString("0000年00月00日 00:00:00"), timeStyle).size.width.toDp() + 2.dp
-        }
-    }
     val countSlot = remember(measurer, labelStyle, density) {
         with(density) { measurer.measure(AnnotatedString("0000"), labelStyle).size.width.toDp() }
     }
@@ -127,16 +119,8 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 车位一:到期那一刻 —— **按内容自然宽**,不给定宽。
-        // 定宽的话完整时间会被框裁掉,看起来像"日期被遮挡"。
-        Text(
-            text = todo.due?.let { dueLabel(it) } ?: "不设日期",
-            style = timeStyle,
-            color = muted,
-            maxLines = 1,
-            softWrap = false,
-        )
-
+        // 左边空着 —— 以后放链接。到期的精确时刻在正面已有,
+        // 真的要知道具体哪一刻,长按背面进编辑记录里看。
         Spacer(Modifier.weight(1f))
 
         // 「已完成」放在右端那一组的最左边 —— 从右边算位置,跨行一定对齐
@@ -178,13 +162,6 @@ private fun TodoBack(todo: Todo, now: LocalDateTime) {
     }
 }
 
-/**
- * 到期那一刻怎么写。
- *
- * 一律写到秒 —— 选日期时定的是当天 23:59:59,那就老老实实显示出来,
- * 不替用户做"这其实是整天"的解释。
- */
-private fun dueLabel(due: LocalDateTime): String = due.format(DUE_DATE_TIME)
 
 @Composable
 private fun TodoFront(
@@ -195,7 +172,7 @@ private fun TodoFront(
     Column(Modifier.fillMaxWidth()) {
         // 和记事正面同构:一小行元信息 + 正文。
         // 这里只放"还剩多久",具体的年月日时分秒在背面 —— 两个都放会没有重点。
-        val remaining = if (todo.done) null else dueText(todo.due, now)
+        val remaining = if (todo.done) null else todoCountdown(todo.due, now)
         if (remaining != null) {
             // 日期 ｜ 倒计时。**不写「到期」** —— 待办本来就是"到期"的意思,
             // 那两个字不提供任何新信息。

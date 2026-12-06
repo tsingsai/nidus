@@ -29,10 +29,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 import com.nidus.app.ui.common.Bubble
 import com.nidus.app.ui.common.BubbleMetaRow
 import com.nidus.app.ui.common.BubbleMetrics
+import com.nidus.app.ui.common.memorialCountdown
 import com.nidus.app.ui.note.MaskBlocks
 import com.nidus.app.ui.model.Memorial
 
@@ -96,12 +96,8 @@ private fun MemorialBack(memorial: Memorial) {
     val density = LocalDensity.current
     val labelStyle = MaterialTheme.typography.labelSmall
 
-    // 槽位:还剩多少天 │ ×编辑次数 │ 字数 │ 灰块
-    val daysSlot = remember(measurer, labelStyle, density) {
-        with(density) {
-            measurer.measure(AnnotatedString("已过 999 天"), labelStyle).size.width.toDp() + 8.dp
-        }
-    }
+    // 背面只留三格:×N ｜ 字数 ｜ 灰块。
+    // 「还有多少天」在正面已经有了,背面不再重复。
     val editSlot = remember(measurer, labelStyle, density) {
         with(density) { measurer.measure(AnnotatedString("×99"), labelStyle).size.width.toDp() }
     }
@@ -113,15 +109,7 @@ private fun MemorialBack(memorial: Memorial) {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 车位一:距离那一天还有多久
-        Text(
-            text = daysFromToday(memorial),
-            style = labelStyle,
-            color = muted,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.width(daysSlot),
-        )
+        // 左边空着 —— 以后放链接
 
         Spacer(Modifier.weight(1f))
 
@@ -157,7 +145,7 @@ private fun MemorialFront(
         BubbleMetaRow(
             date = "${memorial.month}月${memorial.day}日",
             label = "现 ${memorial.anniversary(thisYear)} 周年",
-            trailing = daysFromToday(memorial),
+            trailing = memorialCountdown(nextOccurrence(memorial)),
         )
         Spacer(Modifier.size(BubbleMetrics.MetaGap))
         Text(
@@ -194,16 +182,14 @@ private fun MemorialFront(
 }
 
 /**
- * 距**下一次**这一天还有多少天。
+ * 纪念的**下一次**是哪一天(当天 00:00)。
  *
  * 纪念是每年一次的,所以永远看"下一次",不看这一条属于哪一年 ——
  * 那一年的日子过了,下一次自然就是明年。
  */
-private fun daysFromToday(memorial: Memorial): String {
-    val today = LocalDate.now()
+private fun nextOccurrence(memorial: Memorial, today: LocalDate = LocalDate.now()): java.time.LocalDateTime {
     val thisYear = runCatching { LocalDate.of(today.year, memorial.month, memorial.day) }
-        .getOrNull() ?: return ""
+        .getOrNull() ?: today
     val next = if (thisYear.isBefore(today)) thisYear.plusYears(1) else thisYear
-    val days = ChronoUnit.DAYS.between(today, next)
-    return if (days == 0L) "就是今天" else "$days 天后"
+    return next.atStartOfDay()
 }

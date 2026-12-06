@@ -277,6 +277,12 @@ fun TodoScreen(
         LazyListState(firstVisibleItemIndex = if (archiving) 0 else startIndex)
     }
 
+    // 数据到位那一刻再对齐一次,偏移归零 ——
+    // 只建状态的话,列表可能落在某条气泡的中间(露出半截时间行)
+    LaunchedEffect(archiving, hasSections) {
+        if (hasSections) listState.scrollToItem(if (archiving) 0 else startIndex)
+    }
+
     // 停在「复制」够久 → 升级成「导出」。删除已经是一级动作,不用停了
     LaunchedEffect(ringSector, ringTodoId) {
         if (ringSector == RingSector.COPY) {

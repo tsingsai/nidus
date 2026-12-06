@@ -263,7 +263,9 @@ private fun FrontFace(
                 if (!expanded) hasOverflow = result.hasVisualOverflow
             },
         )
-        if (hasOverflow) {
+        // **展开中永远显示胶囊**:翻到背面再翻回来时,hasOverflow 这个局部状态会被丢掉,
+        // 而展开状态下 onTextLayout 又不更新它 —— 只靠 hasOverflow 的话就再也收不起来了
+        if (hasOverflow || expanded) {
             Spacer(Modifier.size(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
