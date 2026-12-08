@@ -42,7 +42,20 @@ import com.nidus.app.ui.common.canUseBiometric
 import com.nidus.app.ui.common.promptBiometric
 
 /** 当前看到的是哪一层。日 → 月 → 年,一层比一层粗;回收站是单独的一页。 */
-private enum class ViewMode { DAY, MONTH, YEAR, TRASH, SEARCH, TODO, MEMORIAL }
+/**
+ * 主层:一条固定纵轴 —— 日 -> 月 -> 年。
+ *
+ * 只有三个值。往上/往回的关系是固定的,所以它们算"位置",不是"目的地"。
+ */
+private enum class ViewMode { DAY, MONTH, YEAR }
+
+/**
+ * 覆盖层:从主层开出去的某个功能,平级、互斥,一次只盖一层。
+ *
+ * 和主层的区别:**上一层不固定** —— 待办可以从日/月/年任何一层开,
+ * 关掉就回到原来那一层。所以它不能和主层塞进同一个 when。
+ */
+private enum class Overlay { TRASH, TODO, MEMORIAL }
 
 class MainActivity : FragmentActivity() {
 
@@ -79,7 +92,8 @@ class MainActivity : FragmentActivity() {
     private val currentYear = mutableStateOf(LocalDate.now().year)
 
     /** 进回收站之前在哪一层 —— 「退出」要回到那里,而不是硬回日视图。 */
-    private val modeBeforeTrash = mutableStateOf(ViewMode.DAY)
+    /** 盖在上面的是哪一层;null = 没有。 */
+    private val overlay = mutableStateOf<Overlay?>(null)
 
     /** 进搜索之前在哪一层;关闭搜索要回到那里。 */
     /**
@@ -189,7 +203,7 @@ class MainActivity : FragmentActivity() {
                     var currentDate by this@MainActivity.currentDate
                     var currentMonth by this@MainActivity.currentMonth
                     var currentYear by this@MainActivity.currentYear
-                    var modeBeforeTrash by this@MainActivity.modeBeforeTrash
+                    var overlay by this@MainActivity.overlay
                     var searchOpen by this@MainActivity.searchOpen
                     var announceOpen by this@MainActivity.announceOpen
                     var searchScope by this@MainActivity.searchScope
@@ -206,11 +220,9 @@ class MainActivity : FragmentActivity() {
                     // 返回键沿着层级往回退:年 → 月 → 日 → 退出;回收站退回日视图
                     BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
-                    BackHandler(enabled = mode == ViewMode.TRASH) { mode = modeBeforeTrash }
+                    BackHandler(enabled = overlay != null) { overlay = null }
                     // 搜索浮层自己的返回键在下面对应位置注册 ——
                     // BackHandler 是"后注册的优先",放在这里会被底下页面的处理器抢走
-                    BackHandler(enabled = mode == ViewMode.TODO) { mode = ViewMode.DAY }
-                    BackHandler(enabled = mode == ViewMode.MEMORIAL) { mode = ViewMode.DAY }
 
                     /** 日 → 月:跨过隐私边界,要指纹。没有指纹的设备直接放行。 */
                     fun openMonth() {
@@ -238,17 +250,14 @@ class MainActivity : FragmentActivity() {
                             flipResetSignal = flipResetSignal.value,
                             onLongPressDate = { openMonth() },
                             onJumpToToday = { currentDate = LocalDate.now() },
-                            onOpenTrash = {
-                                modeBeforeTrash = mode
-                                mode = ViewMode.TRASH
-                            },
+                            onOpenTrash = { overlay = Overlay.TRASH },
                             onOpenSearch = {
                                 searchScope = SearchScope.ACTIVE
                                 searchOpen = true
                             },
-                            onOpenTodo = { mode = ViewMode.TODO },
+                            onOpenTodo = { overlay = Overlay.TODO },
                             onOpenAnnouncements = { announceOpen = true },
-                            onOpenMemorial = { mode = ViewMode.MEMORIAL },
+                            onOpenMemorial = { overlay = Overlay.MEMORIAL },
                             onRequestExport = { passphrase ->
                                 pendingPassphrase = passphrase
                                 // 文件选择器会让本页进入后台,这一次不要上锁
@@ -306,11 +315,16 @@ class MainActivity : FragmentActivity() {
                             },
                         )
 
-                        ViewMode.TRASH -> TrashScreen(
-                            onExit = { mode = modeBeforeTrash },
+                    }
+
+                    // 覆盖层:和主层并列,盖在它上面。
+                    // **主层不动** —— 所以关掉覆盖层时,日/月/年还在原位。
+                    when (overlay) {
+                        Overlay.TRASH -> TrashScreen(
+                            onExit = { overlay = null },
                             onJumpToToday = {
                                 currentDate = LocalDate.now()
-                                mode = ViewMode.DAY
+                                overlay = null
                             },
                             onOpenSearch = {
                                 searchScope = SearchScope.TRASH
@@ -318,15 +332,12 @@ class MainActivity : FragmentActivity() {
                             },
                         )
 
-                        // 搜索不再是一个 mode —— 它是盖在上面的浮层(见 when 之后)
-                        ViewMode.SEARCH -> Unit
-
-                        ViewMode.TODO -> TodoScreen(
+                        Overlay.TODO -> TodoScreen(
                             archiving = todoArchiving,
                             onArchivingChange = { todoArchiving = it },
                             onExit = {
                                 todoArchiving = false
-                                mode = ViewMode.DAY
+                                overlay = null
                             },
                             onOpenNote = { },
                             onOpenSearch = { archived ->
@@ -337,13 +348,15 @@ class MainActivity : FragmentActivity() {
                             },
                         )
 
-                        ViewMode.MEMORIAL -> MemorialScreen(
-                            onExit = { mode = ViewMode.DAY },
+                        Overlay.MEMORIAL -> MemorialScreen(
+                            onExit = { overlay = null },
                             onOpenSearch = {
                                 searchScope = SearchScope.MEMORIAL
                                 searchOpen = true
                             },
                         )
+
+                        null -> Unit
                     }
 
                     // 搜索盖在这一层上面,底下的页面不拆不重建
