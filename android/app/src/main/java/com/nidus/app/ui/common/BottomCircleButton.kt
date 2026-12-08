@@ -60,6 +60,8 @@ fun BottomCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
+    /** 为真时长按会**连续触发**:先等 500ms 触发第一下,之后每秒一下,不用松手。 */
+    repeatWhileHeld: Boolean = false,
     searchable: Boolean = false,
     /** 拖动拉长时,框里显示的字(比如「记事搜索」)。拖完就不显示了。 */
     searchHint: String? = null,
@@ -77,6 +79,28 @@ fun BottomCircleButton(
 
     var progress by remember { mutableStateOf(0f) }
     var atEnd by remember { mutableStateOf(false) }
+    // 手指是否按在按钮上
+    var held by remember { mutableStateOf(false) }
+    // 这一次按压有没有触发过长按 —— 触发过的,松手不能再算点击
+    var longFired by remember { mutableStateOf(false) }
+
+    /**
+     * 按住不放时**自动连续触发**。
+     *
+     * 节奏:500ms 第一下 -> 再 1s 第二下 -> 之后每 500ms 一下。
+     * 松手后重新按下,从这个节奏的开头再来一遍。
+     */
+    LaunchedEffect(held, repeatWhileHeld) {
+        if (!held || !repeatWhileHeld || onLongPress == null) return@LaunchedEffect
+        // 节奏:第一下 500ms,之后每 1.5 秒一下 —— 给眼睛留出看清翻转的时间
+        delay(500)
+        longFired = true
+        currentOnLongPress?.invoke()
+        while (true) {
+            delay(1500)
+            currentOnLongPress?.invoke()
+        }
+    }
 
     // 停在终点不动时,每 500ms 再震一次,提醒"按够了,可以松手"
     LaunchedEffect(atEnd) {
@@ -129,6 +153,19 @@ fun BottomCircleButton(
                     else -> Unit
                 }
             }
+        }
+    } else if (repeatWhileHeld && onLongPress != null) {
+        // 连续触发模式:自己跟踪"按下 / 抬起",长按交给上面的 LaunchedEffect
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { if (!longFired) currentOnClick() },
+                onPress = {
+                    longFired = false
+                    held = true
+                    tryAwaitRelease()
+                    held = false
+                },
+            )
         }
     } else {
         Modifier.pointerInput(Unit) {

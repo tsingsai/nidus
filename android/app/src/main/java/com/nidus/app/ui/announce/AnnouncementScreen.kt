@@ -175,6 +175,8 @@ fun AnnouncementScreen(
                 val allFront = ids.isNotEmpty() && ids.all { !backSet.value.contains(it) }
                 backSet.value = if (allFront) ids.toSet() else emptySet()
             },
+            // 所有翻页按钮同一套:按住不放会连续翻
+            repeatWhileHeld = true,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()

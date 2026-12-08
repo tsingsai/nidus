@@ -9,6 +9,7 @@ import android.os.Vibrator
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -153,7 +154,8 @@ fun TodoScreen(
             current = faceOverrides.value,
             ids = visibleTodos.map { it.id },
             defaultFace = { id -> visibleTodos.firstOrNull { it.id == id }?.let { !it.done } ?: true },
-            flippedFace = false,
+            // 归档态默认是背面 -> 第一下翻到正面;待办态默认多为正面 -> 第一下翻到背面
+            flippedFace = archiving,
         )
     }
 
@@ -283,6 +285,16 @@ fun TodoScreen(
         if (hasSections) listState.scrollToItem(if (archiving) 0 else startIndex)
     }
 
+    // 翻面会改变气泡高度,列表跟着重排 —— 顶部可能因此露出上面的「已逾期」。
+    // 所以每次翻完把顶部锚回「未到期」那一行:想看逾期只能自己往下拖。
+    LaunchedEffect(faceOverrides.value, archiving) {
+        if (archiving) return@LaunchedEffect
+        // 翻转动画 260ms,期间气泡高度在变 —— 立刻锚会锚在旧高度上,
+        // 所以等动画收尾再锚一次
+        delay(300)
+        listState.scrollToItem(startIndex)
+    }
+
     // 停在「复制」够久 → 升级成「导出」。删除已经是一级动作,不用停了
     LaunchedEffect(ringSector, ringTodoId) {
         if (ringSector == RingSector.COPY) {
@@ -330,6 +342,8 @@ fun TodoScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // 现在它是盖在日视图上的一层,自己要有底色,否则缝隙会透出下面的内容
+            .background(MaterialTheme.colorScheme.background)
             .offset(x = offsetX)
             // 向右滑退出 —— 和向左滑进来的方向对称。
             // 卡片开着时不响应:正在填东西,不该被一次滑动带出去。
@@ -521,6 +535,8 @@ fun TodoScreen(
                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
                 cycleFaces()
             },
+            // 按住不放会连续翻,不用抬起来再按
+            repeatWhileHeld = true,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()

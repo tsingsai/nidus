@@ -221,6 +221,8 @@ fun MemorialScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // 现在它是盖在日视图上的一层,自己要有底色,否则缝隙会透出下面的内容
+            .background(MaterialTheme.colorScheme.background)
             .pointerInput(creating, sheetSeed) {
                 if (creating || sheetSeed != null) return@pointerInput
                 var total = 0f
@@ -381,6 +383,8 @@ fun MemorialScreen(
                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
                 cycleFaces()
             },
+            // 按住不放会连续翻,不用抬起来再按
+            repeatWhileHeld = true,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()

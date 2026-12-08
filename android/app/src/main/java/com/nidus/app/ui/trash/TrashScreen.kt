@@ -170,6 +170,8 @@ fun TrashScreen(
 
     val listState = rememberLazyListState()
     val flippedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
+    /** 哪些记事的正文展开了。 */
+    val expandedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
 
     // 圆环:回收站里只有「复制」能用
     var ringId by remember { mutableStateOf<String?>(null) }
@@ -257,6 +259,8 @@ fun TrashScreen(
     Box(
         Modifier
             .fillMaxSize()
+            // 现在它是盖在日视图上的一层,自己要有底色,否则缝隙会透出下面的内容
+            .background(MaterialTheme.colorScheme.background)
             .offset(x = offsetX)
     ) {
         Column(
@@ -358,8 +362,17 @@ fun TrashScreen(
                                         onRingEnd = { commitRing() },
                                         onRingCancel = { closeRing() },
                                         onLongPressBack = { if (ringId == null) historyEntry = entry },
-                                        expanded = true,
-                                        onToggleExpand = { },
+                                        // 回收站里也让长文可折叠 —— 之前强制 true,
+                                        // 短记事也会挂一个点不动的「收起」
+                                        expanded = expandedIds.value.contains(entry.id),
+                                        onToggleExpand = {
+                                            expandedIds.value =
+                                                if (expandedIds.value.contains(entry.id)) {
+                                                    expandedIds.value - entry.id
+                                                } else {
+                                                    expandedIds.value + entry.id
+                                                }
+                                        },
                                     )
                                 }
 
@@ -451,6 +464,8 @@ fun TrashScreen(
                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
                 flipAll()
             },
+            // 按住不放会连续翻,不用抬起来再按
+            repeatWhileHeld = true,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()

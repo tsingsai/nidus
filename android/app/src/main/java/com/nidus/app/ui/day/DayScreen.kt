@@ -674,6 +674,8 @@ fun DayScreen(
                 vibrator?.vibrate(VibrationEffect.createOneShot(80, 255))
                 flipAll()
             },
+            // 按住不放会连续翻,不用抬起来再按
+            repeatWhileHeld = true,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
