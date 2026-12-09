@@ -147,18 +147,6 @@ fun TodoScreen(
     fun faceOf(todo: Todo): Boolean =
         faceOverrides.value[todo.id] ?: (if (archiving) false else !todo.done)
 
-    fun cycleFaces() {
-        // 默认面:未完成是正面、已完成是背面。
-        // 长按 = 一个开关:全在默认面 → 全部翻到背面;有人被单独翻过 → 全部归位。
-        faceOverrides.value = nextAllFaces(
-            current = faceOverrides.value,
-            ids = visibleTodos.map { it.id },
-            defaultFace = { id -> visibleTodos.firstOrNull { it.id == id }?.let { !it.done } ?: true },
-            // 归档态默认是背面 -> 第一下翻到正面;待办态默认多为正面 -> 第一下翻到背面
-            flippedFace = archiving,
-        )
-    }
-
     // 圆环
     var ringTodoId by remember { mutableStateOf<String?>(null) }
     var ringCenter by remember { mutableStateOf(Offset.Zero) }
@@ -172,6 +160,12 @@ fun TodoScreen(
 
     // 新建 / 编辑的卡片
     var sheetTodo by remember { mutableStateOf<Todo?>(null) }
+
+    /** 新建待办时没点确定就退出的内容,下次新建可以恢复。 */
+    var todoDraft by remember { mutableStateOf<TodoDraft?>(null) }
+
+    /** 哪些待办的正文是展开的。 */
+    val expandedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
     var creating by remember { mutableStateOf(false) }
     var purgeTarget by remember { mutableStateOf<Todo?>(null) }
     // 勾掉 / 取消勾掉前的确认
@@ -279,6 +273,19 @@ fun TodoScreen(
         LazyListState(firstVisibleItemIndex = if (archiving) 0 else startIndex)
     }
 
+    fun cycleFaces() {
+        // 翻面前先把展开的收起 —— 否则背面会跟着变高
+        expandedIds.value = emptySet()
+        faceOverrides.value = nextAllFaces(
+            current = faceOverrides.value,
+            ids = visibleTodos.map { it.id },
+            defaultFace = { id -> visibleTodos.firstOrNull { it.id == id }?.let { !it.done } ?: true },
+            // 归档态默认是背面 -> 第一下翻到正面;待办态默认多为正面 -> 第一下翻到背面
+            flippedFace = archiving,
+        )
+    }
+
+
     // 数据到位那一刻再对齐一次,偏移归零 ——
     // 只建状态的话,列表可能落在某条气泡的中间(露出半截时间行)
     LaunchedEffect(archiving, hasSections) {
@@ -287,13 +294,6 @@ fun TodoScreen(
 
     // 翻面会改变气泡高度,列表跟着重排 —— 顶部可能因此露出上面的「已逾期」。
     // 所以每次翻完把顶部锚回「未到期」那一行:想看逾期只能自己往下拖。
-    LaunchedEffect(faceOverrides.value, archiving) {
-        if (archiving) return@LaunchedEffect
-        // 翻转动画 260ms,期间气泡高度在变 —— 立刻锚会锚在旧高度上,
-        // 所以等动画收尾再锚一次
-        delay(300)
-        listState.scrollToItem(startIndex)
-    }
 
     // 停在「复制」够久 → 升级成「导出」。删除已经是一级动作,不用停了
     LaunchedEffect(ringSector, ringTodoId) {
@@ -466,8 +466,18 @@ fun TodoScreen(
                             flipped = faceOf(todo),
                             highlighted = ringTodoId == todo.id,
                             dimmed = ringTodoId != null && ringTodoId != todo.id,
+                            expanded = expandedIds.value.contains(todo.id),
+                            onToggleExpand = {
+                                expandedIds.value = if (expandedIds.value.contains(todo.id)) {
+                                    expandedIds.value - todo.id
+                                } else {
+                                    expandedIds.value + todo.id
+                                }
+                            },
                             onToggleFlip = {
                                 if (ringTodoId == null) {
+                                    // 展开状态下翻面会把它撑长,先收起这一条
+                                    expandedIds.value = expandedIds.value - todo.id
                                     faceOverrides.value =
                                         faceOverrides.value + (todo.id to !faceOf(todo))
                                 } else {
@@ -659,9 +669,12 @@ fun TodoScreen(
                 initialText = "",
                 initialDue = null,
                 topInsetPx = sheetTopPx,
+                draft = todoDraft,
+                onSaveDraft = { todoDraft = it },
                 onDismiss = { creating = false },
                 onConfirm = { text, due ->
                     creating = false
+                    todoDraft = null
                     if (text.isNotBlank()) {
                         scope.launch { repository.create(text, due, null) }
                     }

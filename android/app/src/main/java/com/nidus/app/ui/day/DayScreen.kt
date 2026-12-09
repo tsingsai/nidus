@@ -425,7 +425,13 @@ fun DayScreen(
      *   只要有一条是正面 → 全部压回背面
      *   全部是背面     → 全部翻开
      */
+    /** 单条翻面:先把它收起来 —— 展开状态下翻,背面会被撑成全文那么长。 */
+    fun collapseNote(id: String) {
+        if (expandedIds.value.contains(id)) expandedIds.value = expandedIds.value - id
+    }
+
     fun flipAll() {
+        expandedIds.value = emptySet()
         flippedIds.value = if (flippedIds.value.isEmpty()) {
             notes.map { it.id }.toSet()
         } else {
@@ -595,6 +601,8 @@ fun DayScreen(
                                 onToggle = {
                                     // 正在写的时候也能翻别的气泡 —— 方便参考旧内容
                                     if (ringNoteId == null) {
+                                        // 展开状态下翻面,背面会被撑成全文那么长 —— 先收起这一条
+                                        collapseNote(note.id)
                                         flippedIds.value =
                                             if (flippedIds.value.contains(note.id)) {
                                                 flippedIds.value - note.id

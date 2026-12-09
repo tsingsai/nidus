@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +33,7 @@ import java.time.LocalDate
 import com.nidus.app.ui.common.Bubble
 import com.nidus.app.ui.common.BubbleMetaRow
 import com.nidus.app.ui.common.BubbleMetrics
+import com.nidus.app.ui.common.bodyLineHeight
 import com.nidus.app.ui.common.memorialCountdown
 import com.nidus.app.ui.note.MaskBlocks
 import com.nidus.app.ui.model.Memorial
@@ -85,7 +87,7 @@ fun MemorialBubble(
             }
         },
         back = { MemorialBack(memorial) },
-        front = { MemorialFront(memorial, thisYear, showDateOnFront, frontActions) },
+        front = { MemorialFront(flipped = flipped, memorial = memorial, thisYear = thisYear, showDate = showDateOnFront, actions = frontActions) },
     )
 }
 
@@ -131,13 +133,15 @@ private fun MemorialBack(memorial: Memorial) {
 
 @Composable
 private fun MemorialFront(
+    flipped: Boolean = false,
     memorial: Memorial,
     thisYear: Int,
     showDate: Boolean,
     actions: (@Composable () -> Unit)? = null,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    var expanded by remember(memorial.id) { mutableStateOf(false) }
+    // 翻面时自动收起来:展开着翻,背面会被撑成全文那么长
+    var expanded by remember(memorial.id, flipped) { mutableStateOf(false) }
     var hasOverflow by remember(memorial.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth()) {
@@ -148,29 +152,34 @@ private fun MemorialFront(
             trailing = memorialCountdown(nextOccurrence(memorial)),
         )
         Spacer(Modifier.size(BubbleMetrics.MetaGap))
-        Text(
-            text = memorial.content,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = if (expanded) Int.MAX_VALUE else 2,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { result -> hasOverflow = result.hasVisualOverflow },
-        )
-        if (hasOverflow || expanded) {
-            Spacer(Modifier.size(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            // 折叠时只露**一行**,「展开」贴在那一行末尾
+            Text(
+                text = memorial.content,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result -> hasOverflow = result.hasVisualOverflow },
+            )
+            if (hasOverflow || expanded) {
+                Spacer(Modifier.size(6.dp))
                 Text(
                     text = if (expanded) "收起" else "展开",
                     style = MaterialTheme.typography.labelSmall,
                     color = muted,
                     modifier = Modifier
+                        // 钉成一行正文的高度:胶囊不能比正文高,否则这一行会被它撑起来
+                        .height(bodyLineHeight())
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { expanded = !expanded }
                         .background(muted.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        // 上下不留内边距:胶囊不能把这一行撑高,否则气泡正面就不等高了
+                        .padding(horizontal = 10.dp),
                 )
             }
         }

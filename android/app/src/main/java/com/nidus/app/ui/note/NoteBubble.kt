@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import java.time.Duration
 import java.time.format.DateTimeFormatter
 import com.nidus.app.ui.common.Bubble
 import com.nidus.app.ui.common.BubbleMetrics
+import com.nidus.app.ui.common.bodyLineHeight
 import com.nidus.app.ui.model.Note
 
 private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -251,42 +253,44 @@ private fun FrontFace(
             color = muted,
         )
         Spacer(Modifier.size(BubbleMetrics.MetaGap))
-        Text(
-            text = note.content,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = if (expanded) Int.MAX_VALUE else 2,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            // 折叠时只露**一行**,「展开」贴在那一行末尾 —— 一眼扫过,不被长文挡住
+            Text(
+                text = note.content,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = if (expanded) Int.MAX_VALUE else 1,
             // 省略号表示"还有内容没显示完",胶囊表示"点我" —— 两件事,不重复
             overflow = TextOverflow.Ellipsis,
-            onTextLayout = { result ->
-                // 被截断过 = 原文两行装不下。展开时不要更新,否则收起后标记会消失
-                if (!expanded) hasOverflow = result.hasVisualOverflow
-            },
-        )
+                onTextLayout = { result ->
+                    // 被截断过 = 原文一行装不下。展开时不要更新,否则收起后标记会消失
+                    if (!expanded) hasOverflow = result.hasVisualOverflow
+                },
+            )
         // **展开中永远显示胶囊**:翻到背面再翻回来时,hasOverflow 这个局部状态会被丢掉,
         // 而展开状态下 onTextLayout 又不更新它 —— 只靠 hasOverflow 的话就再也收不起来了
         if (hasOverflow || expanded) {
-            Spacer(Modifier.size(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
+                Spacer(Modifier.size(6.dp))
                 // 小胶囊:淡底 + 超出文字的点击范围,免得难点
                 Text(
                     text = if (expanded) "收起" else "展开",
                     style = MaterialTheme.typography.labelSmall,
                     color = muted,
                     modifier = Modifier
+                        // 钉成一行正文的高度:胶囊不能比正文高,否则这一行会被它撑起来
+                        .height(bodyLineHeight())
                         .clip(RoundedCornerShape(BubbleMetrics.ChipCorner))
                         .clickable(onClick = onToggleExpand)
                         .background(
                             muted.copy(alpha = 0.10f),
                             RoundedCornerShape(BubbleMetrics.ChipCorner),
                         )
-                        .padding(
-                            horizontal = BubbleMetrics.ChipPadH,
-                            vertical = BubbleMetrics.ChipPadV,
-                        ),
+                        // 上下不留内边距:胶囊不能把这一行撑高,否则气泡正面就不等高了
+                        .padding(horizontal = BubbleMetrics.ChipPadH),
                 )
             }
         }

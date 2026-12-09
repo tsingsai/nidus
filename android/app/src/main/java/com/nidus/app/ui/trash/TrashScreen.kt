@@ -227,6 +227,7 @@ fun TrashScreen(
     }
 
     fun flipAll() {
+        expandedIds.value = emptySet()
         flippedIds.value = if (flippedIds.value.isEmpty()) {
             visible.map { it.id }.toSet()
         } else {

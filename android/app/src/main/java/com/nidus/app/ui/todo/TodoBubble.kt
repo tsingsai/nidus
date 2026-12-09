@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,8 +17,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +37,7 @@ import java.time.format.DateTimeFormatter
 import com.nidus.app.ui.common.Bubble
 import com.nidus.app.ui.common.BubbleMetaRow
 import com.nidus.app.ui.common.BubbleMetrics
+import com.nidus.app.ui.common.bodyLineHeight
 import com.nidus.app.ui.common.shortDate
 import com.nidus.app.ui.note.MaskBlocks
 import com.nidus.app.ui.model.Todo
@@ -61,6 +67,9 @@ fun TodoBubble(
     onRingCancel: () -> Unit,
     /** 正面下方的额外按钮(回收站用它放「恢复」「彻底删除」)。 */
     frontActions: (@Composable () -> Unit)? = null,
+    /** 正文是否展开。和记事共用同一套:折叠只露一行,所有气泡正面等高。 */
+    expanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
 ) {
     // 剩余时间要自己走 —— 背面的"3 小时 12 分 05 秒"如果只算一次,就永远是那个数
     val now by produceState(initialValue = LocalDateTime.now()) {
@@ -92,7 +101,7 @@ fun TodoBubble(
             }
         },
         back = { TodoBack(todo, now) },
-        front = { TodoFront(todo, now, frontActions) },
+        front = { TodoFront(todo, now, frontActions, expanded, onToggleExpand) },
     )
 }
 
@@ -168,6 +177,8 @@ private fun TodoFront(
     todo: Todo,
     now: LocalDateTime,
     actions: (@Composable () -> Unit)? = null,
+    expanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth()) {
         // 和记事正面同构:一小行元信息 + 正文。
@@ -183,11 +194,42 @@ private fun TodoFront(
             )
             Spacer(Modifier.size(BubbleMetrics.MetaGap))
         }
-        Text(
-            text = todo.text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        var hasOverflow by remember(todo.id) { mutableStateOf(false) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(
+                text = todo.text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (!expanded) hasOverflow = result.hasVisualOverflow
+                },
+            )
+            if (hasOverflow || expanded) {
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = if (expanded) "收起" else "展开",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        // 钉成一行正文的高度:胶囊不能比正文高,否则这一行会被它撑起来
+                        .height(bodyLineHeight())
+                        .clip(RoundedCornerShape(BubbleMetrics.ChipCorner))
+                        .clickable(onClick = onToggleExpand)
+                        .background(
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.10f),
+                            RoundedCornerShape(BubbleMetrics.ChipCorner),
+                        )
+                        // 只留横向内边距:胶囊不能把这一行撑高
+                        .padding(horizontal = BubbleMetrics.ChipPadH),
+                )
+            }
+        }
         if (actions != null) {
             Spacer(Modifier.size(2.dp))
             actions()

@@ -16,7 +16,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -129,12 +135,28 @@ fun Bubble(
             }
             .padding(horizontal = BubbleMetrics.PadH, vertical = BubbleMetrics.PadV),
     ) {
-        // 0~90 度看背面;超过 90 度翻到正面,内容自身再转 180 度,避免镜像
-        if (rotation <= 90f) {
-            back()
-        } else {
-            Box(Modifier.graphicsLayer { rotationX = 180f }) {
-                front()
+        // 0~90 度看背面;超过 90 度看正面(正面自身再转 180 度,避免镜像)
+        //
+        // **两张面都量出来,取较高的那个当气泡高度。**
+        // 只画一面的话,高度跟着这一面走 —— "有日期的待办"和"没日期的"高度不同,
+        // 翻面就会缩。这里两面都摆出来量一遍、只摆放其中一面,高度恒定。
+        SubcomposeLayout { constraints ->
+            val backPlaceables = subcompose("back") { back() }
+                .map { it.measure(constraints.copy(minHeight = 0)) }
+            val frontPlaceables = subcompose("front") {
+                Box(Modifier.graphicsLayer { rotationX = 180f }) { front() }
+            }.map { it.measure(constraints.copy(minHeight = 0)) }
+
+            val height = maxOf(
+                backPlaceables.maxOfOrNull { it.height } ?: 0,
+                frontPlaceables.maxOfOrNull { it.height } ?: 0,
+            )
+            layout(constraints.maxWidth, height) {
+                if (rotation <= 90f) {
+                    backPlaceables.forEach { it.place(0, (height - it.height) / 2) }
+                } else {
+                    frontPlaceables.forEach { it.place(0, (height - it.height) / 2) }
+                }
             }
         }
     }

@@ -2,6 +2,8 @@ package com.nidus.app.ui.memorial
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +52,14 @@ import com.nidus.app.ui.common.NumberWheel
  *
  * 上下边界都是量出来的,和待办那张一样。
  */
+/** 没点「确定」就退出时留下的内容。 */
+data class MemorialDraft(
+    val month: Int,
+    val day: Int,
+    val startYear: Int,
+    val content: String,
+)
+
 @Composable
 fun MemorialSheet(
     title: String,
@@ -65,6 +75,10 @@ fun MemorialSheet(
     onCheckExists: suspend (month: Int, day: Int) -> Boolean,
     onDismiss: () -> Unit,
     onConfirm: (month: Int, day: Int, startYear: Int, content: String) -> Unit,
+    /** 上次误触退出时留下的草稿;没有就是 null。 */
+    draft: MemorialDraft? = null,
+    /** 不点「确定」就退出时把当前内容交出去。 */
+    onSaveDraft: (MemorialDraft) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -77,6 +91,12 @@ fun MemorialSheet(
         mutableStateOf(initial?.content ?: defaultContent)
     }
 
+    /** 不点「确定」就算误触:关之前把当前内容和设置留下。 */
+    fun dismissSavingDraft() {
+        onSaveDraft(MemorialDraft(month, day, startYear, content))
+        onDismiss()
+    }
+
     // 日期一改就重查 —— 提示和"确定"按钮都跟着它走,不等按下去才拦
     var duplicate by remember { mutableStateOf(false) }
     LaunchedEffect(month, day) {
@@ -87,7 +107,7 @@ fun MemorialSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.35f))
-            .clickable(onClick = onDismiss),
+            .clickable(onClick = { dismissSavingDraft() }),
     ) {
         Column(
             modifier = Modifier
@@ -114,7 +134,10 @@ fun MemorialSheet(
                 BasicTextField(
                     value = content,
                     onValueChange = { content = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
@@ -122,6 +145,16 @@ fun MemorialSheet(
                     decorationBox = { inner -> inner() },
                 )
             }
+
+            // 字数贴在输入框右下角
+            Text(
+                text = "${content.length} 字",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(top = 4.dp),
+            )
 
             Spacer(Modifier.size(16.dp))
             // 大日期在上:先选"从哪一年开始",再选月日
@@ -187,12 +220,31 @@ fun MemorialSheet(
                 )
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.size(12.dp))
+
+            if (draft != null) {
+                Text(
+                    text = "上次有未完成的内容",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.size(4.dp))
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) { Text("取消") }
+                if (draft != null) {
+                    TextButton(onClick = {
+                        month = draft.month
+                        day = draft.day
+                        startYear = draft.startYear
+                        content = draft.content
+                    }) { Text("恢复") }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { dismissSavingDraft() }) { Text("取消") }
                 TextButton(
                     onClick = { onConfirm(month, day, startYear, content.trim()) },
                     enabled = content.isNotBlank() && !duplicate,

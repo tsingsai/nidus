@@ -177,6 +177,9 @@ fun MemorialScreen(
     // 新建 / 编辑卡片
     var sheetSeed by remember { mutableStateOf<Memorial?>(null) }
     var creating by remember { mutableStateOf(false) }
+
+    /** 新建纪念时没点确定就退出的内容,下次新建可以恢复。 */
+    var memorialDraft by remember { mutableStateOf<MemorialDraft?>(null) }
     var purgeTarget by remember { mutableStateOf<Memorial?>(null) }
     var sheetTopPx by remember { mutableStateOf(0f) }
 
@@ -459,9 +462,12 @@ fun MemorialScreen(
                 thisYear = thisYear,
                 topInsetPx = sheetTopPx,
                 onCheckExists = { month, day -> repository.existsOn(month, day) },
+                draft = memorialDraft,
+                onSaveDraft = { memorialDraft = it },
                 onDismiss = { creating = false },
                 onConfirm = { month, day, year, content ->
                     creating = false
+                    memorialDraft = null
                     if (content.isNotBlank()) {
                         scope.launch {
                             val ok = repository.create(month, day, year, content)

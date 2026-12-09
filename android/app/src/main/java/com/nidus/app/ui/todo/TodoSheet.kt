@@ -2,6 +2,9 @@ package com.nidus.app.ui.todo
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +56,15 @@ import com.nidus.app.ui.common.BOTTOM_BUTTON_SIZE
 import com.nidus.app.ui.common.NumberWheel
 
 /** 日期快捷项。全部是"加 N 天",不做月份运算,没有月末歧义。 */
+/** 没点「确定」就退出时留下的内容。下次新建时可以选择恢复。 */
+data class TodoDraft(
+    val text: String,
+    val date: LocalDate?,
+    val hour: Int,
+    val minute: Int,
+    val second: Int,
+)
+
 private data class DueOption(val label: String, val days: Long)
 
 private val DUE_OPTIONS = listOf(
@@ -88,6 +100,10 @@ fun TodoSheet(
     isEdit: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (text: String, due: LocalDateTime?) -> Unit,
+    /** 上次误触退出时留下的草稿;没有就是 null。 */
+    draft: TodoDraft? = null,
+    /** 不点「确定」就退出时把当前内容交出去。 */
+    onSaveDraft: (TodoDraft) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -110,6 +126,12 @@ fun TodoSheet(
     }
 
     val due: LocalDateTime? = date?.atTime(LocalTime.of(hour, minute, second))
+
+    /** 不点「确定」就算误触:关之前把当前内容和设置留下(点遮罩、取消、返回都走这里)。 */
+    fun dismissSavingDraft() {
+        onSaveDraft(TodoDraft(text, date, hour, minute, second))
+        onDismiss()
+    }
 
     // 每秒重算一次"现在" —— 停在卡片里不动,时间照样往前走,
     // 本来还没过的时间点会慢慢变成过去,提示要自己冒出来。
@@ -139,7 +161,7 @@ fun TodoSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.35f))
-            .clickable(onClick = onDismiss),
+            .clickable(onClick = { dismissSavingDraft() }),
     ) {
         Column(
             modifier = Modifier
@@ -158,6 +180,9 @@ fun TodoSheet(
             // 待办自己的那句话
             Box(
                 modifier = Modifier
+                    // 吃满剩余高度:整个卡片高度固定,输入框占用「其余设置之外」的全部空间,
+                    // 写完为止都在框里滚 —— 取消/确定永远在底部露着
+                    .weight(1f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -166,7 +191,10 @@ fun TodoSheet(
                 BasicTextField(
                     value = text,
                     onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
@@ -183,6 +211,16 @@ fun TodoSheet(
                     },
                 )
             }
+
+            // 字数贴在输入框右下角,不额外占一行
+            Text(
+                text = "${text.length} 字",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(top = 4.dp),
+            )
 
             // ---- 日期 ----
             Spacer(Modifier.size(18.dp))
@@ -300,12 +338,38 @@ fun TodoSheet(
                 )
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.size(12.dp))
+
+            // 上次没点确定就退出 → 提示一句,并给一个恢复入口
+            if (draft != null) {
+                Text(
+                    text = "上次有未完成的内容",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.size(4.dp))
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) { Text("取消") }
+                // 左下:恢复
+                if (draft != null) {
+                    TextButton(onClick = {
+                        text = draft.text
+                        date = draft.date
+                        hour = draft.hour
+                        minute = draft.minute
+                        second = draft.second
+                    }) { Text("恢复") }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = {
+                    // 不点「确定」就算误触:关之前把当前内容留下
+                    onSaveDraft(TodoDraft(text, date, hour, minute, second))
+                    onDismiss()
+                }) { Text("取消") }
                 TextButton(
                     onClick = { onConfirm(text.trim(), due) },
                     // 新建时不让设过去的时间;编辑时允许,否则逾期的条目就再也改不了了
