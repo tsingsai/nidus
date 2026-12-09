@@ -58,6 +58,7 @@ import com.nidus.app.ui.note.NoteEditHistoryDialog
 import com.nidus.app.data.note.NoteRepository
 import com.nidus.app.ui.common.NoteRingMenu
 import com.nidus.app.ui.common.PageMetrics
+import com.nidus.app.ui.common.SearchHighlightColor
 import com.nidus.app.ui.common.RingEnabled
 import com.nidus.app.ui.common.RingSector
 import com.nidus.app.ui.common.RingSize
@@ -522,6 +523,8 @@ fun SearchScreen(
             NoteEditHistoryDialog(
                 edits = historyEdits,
                 onDismiss = { historyHit = null },
+                // 打开的是哪一条,就把搜索词带上 —— 记录里每一版命中的地方也加底色
+                highlight = query.takeIf { it.isNotBlank() },
             )
         }
     }
@@ -533,7 +536,7 @@ private fun highlighted(hit: SearchHit): AnnotatedString = buildAnnotatedString 
     val end = (hit.excerptMatchStart + hit.excerptMatchLength).coerceIn(start, length)
     if (end > start) {
         addStyle(
-            SpanStyle(background = Color(0x4D4CAF50)),
+            SpanStyle(background = SearchHighlightColor),
             start,
             end,
         )

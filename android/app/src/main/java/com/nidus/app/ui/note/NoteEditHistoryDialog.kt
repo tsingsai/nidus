@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +33,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import com.nidus.app.ui.common.LabeledRule
+import com.nidus.app.ui.common.SearchHighlightColor
 import com.nidus.app.ui.model.NoteEdit
 
 private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -53,6 +55,8 @@ fun NoteEditHistoryDialog(
     onDismiss: () -> Unit,
     /** 标题下面那一行补充说明(纪念用它写"这条纪念的是哪一天")。 */
     subtitle: String? = null,
+    /** 搜索进来时带上的关键词:每一版正文里命中的部分也加底色,和外面的摘录一致。 */
+    highlight: String? = null,
     /**
      * 要不要显示"用时"。
      *
@@ -120,6 +124,7 @@ fun NoteEditHistoryDialog(
                     LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                         items(items = edits, key = { it.id }) { edit ->
                             EditRow(
+                        highlight = highlight,
                                 edit = edit,
                                 dateColumn = dateColumn,
                                 timeStyle = timeStyle,
@@ -135,6 +140,7 @@ fun NoteEditHistoryDialog(
 
 @Composable
 private fun EditRow(
+    highlight: String? = null,
     edit: NoteEdit,
     dateColumn: Dp,
     timeStyle: TextStyle,
@@ -203,7 +209,7 @@ private fun EditRow(
         }
         Spacer(Modifier.size(5.dp))
         Text(
-            text = edit.content,
+            text = highlighted(edit.content, highlight),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
@@ -218,3 +224,19 @@ private fun EditRow(
  * 版本之间那条分割线。
  * 标签嵌进上面那条线里(见 [LabeledRule])。
  */
+
+/** 把关键词的每一处加上底色,和搜索摘录那行用同一个颜色。 */
+private fun highlighted(text: String, keyword: String?): AnnotatedString {
+    if (keyword.isNullOrEmpty()) return AnnotatedString(text)
+    val builder = AnnotatedString.Builder(text)
+    var from = text.indexOf(keyword, ignoreCase = true)
+    while (from >= 0) {
+        builder.addStyle(
+            SpanStyle(background = SearchHighlightColor),
+            from,
+            from + keyword.length,
+        )
+        from = text.indexOf(keyword, from + keyword.length, ignoreCase = true)
+    }
+    return builder.toAnnotatedString()
+}
