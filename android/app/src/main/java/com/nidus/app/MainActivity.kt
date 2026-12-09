@@ -55,7 +55,7 @@ private enum class ViewMode { DAY, MONTH, YEAR }
  * 和主层的区别:**上一层不固定** —— 待办可以从日/月/年任何一层开,
  * 关掉就回到原来那一层。所以它不能和主层塞进同一个 when。
  */
-private enum class Overlay { TRASH, TODO, MEMORIAL }
+private enum class Overlay { TRASH, TODO, MEMORIAL, SEARCH, ANNOUNCE }
 
 class MainActivity : FragmentActivity() {
 
@@ -96,15 +96,6 @@ class MainActivity : FragmentActivity() {
     private val overlay = mutableStateOf<Overlay?>(null)
 
     /** 进搜索之前在哪一层;关闭搜索要回到那里。 */
-    /**
-     * 搜索是**盖在当前页上面的一层**,不是另一页。
-     *
-     * 关掉时底下的页面从头到尾没被拆掉 —— 不留进场动画、滚动位置和翻面状态都还在。
-     */
-    private val searchOpen = mutableStateOf(false)
-
-    /** 公告页:和搜索一样,是盖在当前页上的一层。 */
-    private val announceOpen = mutableStateOf(false)
     private val searchScope = mutableStateOf(SearchScope.ACTIVE)
 
     /** 待办页是不是在归档态。放在 Activity 上,从搜索回来才不会掉回待办列表。 */
@@ -204,8 +195,6 @@ class MainActivity : FragmentActivity() {
                     var currentMonth by this@MainActivity.currentMonth
                     var currentYear by this@MainActivity.currentYear
                     var overlay by this@MainActivity.overlay
-                    var searchOpen by this@MainActivity.searchOpen
-                    var announceOpen by this@MainActivity.announceOpen
                     var searchScope by this@MainActivity.searchScope
                     var todoArchiving by this@MainActivity.todoArchiving
 
@@ -214,13 +203,16 @@ class MainActivity : FragmentActivity() {
                         searchQuery.value = ""
                         searchGroup.value = TimeGroup.HOUR
                         searchHits.value = emptyList()
-                        searchOpen = false
+                        overlay = null
                     }
 
                     // 返回键沿着层级往回退:年 → 月 → 日 → 退出;回收站退回日视图
                     BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
-                    BackHandler(enabled = overlay != null) { overlay = null }
+                    BackHandler(enabled = overlay != null) {
+                        // 搜索关的时候要顺手清空输入,别的层直接关
+                        if (overlay == Overlay.SEARCH) closeSearch() else overlay = null
+                    }
                     // 搜索浮层自己的返回键在下面对应位置注册 ——
                     // BackHandler 是"后注册的优先",放在这里会被底下页面的处理器抢走
 
@@ -253,10 +245,10 @@ class MainActivity : FragmentActivity() {
                             onOpenTrash = { overlay = Overlay.TRASH },
                             onOpenSearch = {
                                 searchScope = SearchScope.ACTIVE
-                                searchOpen = true
+                                overlay = Overlay.SEARCH
                             },
                             onOpenTodo = { overlay = Overlay.TODO },
-                            onOpenAnnouncements = { announceOpen = true },
+                            onOpenAnnouncements = { overlay = Overlay.ANNOUNCE },
                             onOpenMemorial = { overlay = Overlay.MEMORIAL },
                             onRequestExport = { passphrase ->
                                 pendingPassphrase = passphrase
@@ -328,7 +320,7 @@ class MainActivity : FragmentActivity() {
                             },
                             onOpenSearch = {
                                 searchScope = SearchScope.TRASH
-                                searchOpen = true
+                                overlay = Overlay.SEARCH
                             },
                         )
 
@@ -344,7 +336,7 @@ class MainActivity : FragmentActivity() {
                                 // 归档态进来的是「归档搜索」,和待办搜索是两个范围
                                 searchScope = if (archived) SearchScope.ARCHIVED else SearchScope.TODO
                                 todoArchiving = archived
-                                searchOpen = true
+                                overlay = Overlay.SEARCH
                             },
                         )
 
@@ -352,18 +344,11 @@ class MainActivity : FragmentActivity() {
                             onExit = { overlay = null },
                             onOpenSearch = {
                                 searchScope = SearchScope.MEMORIAL
-                                searchOpen = true
+                                overlay = Overlay.SEARCH
                             },
                         )
 
-                        null -> Unit
-                    }
-
-                    // 搜索盖在这一层上面,底下的页面不拆不重建
-                    if (searchOpen) {
-                        // **在这里注册**才能压过底下的页面:BackHandler 后注册的优先
-                        BackHandler { closeSearch() }
-                        SearchScreen(
+                        Overlay.SEARCH -> SearchScreen(
                             scope = searchScope,
                             query = searchQuery.value,
                             onQueryChange = { searchQuery.value = it },
@@ -373,19 +358,21 @@ class MainActivity : FragmentActivity() {
                             onHitsChange = { searchHits.value = it },
                             onClose = { closeSearch() },
                         )
-                    }
-                    // 公告页:同样盖在上面,底下的页面不拆
-                    if (announceOpen) {
-                        BackHandler { announceOpen = false }
-                        AnnouncementScreen(
-                            onClose = { announceOpen = false },
+
+                        Overlay.ANNOUNCE -> AnnouncementScreen(
+                            onClose = { overlay = null },
                             onJumpToToday = {
-                                announceOpen = false
+                                overlay = null
                                 mode = ViewMode.DAY
                                 currentDate = LocalDate.now()
                             },
                         )
+
+                        null -> Unit
                     }
+
+                    // 搜索和公告也是覆盖层,统一在下面这个 when 里 ——
+                    // 原来它们各是一个布尔 + 一个 if
                     }   // Box 结束
                     }
                 }
