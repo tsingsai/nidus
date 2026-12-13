@@ -81,9 +81,16 @@ fun AnnouncementScreen(
         }
     }
 
-    // 记的是"已经翻到背面"的那些 —— 默认显示正面
-    val backSet = remember { mutableStateOf<Set<String>>(emptySet()) }
-    val listState = rememberLazyListState()
+    // 「今」长按整页翻面:每按一次加一,外面用 key 包住 Feed,状态就从头来过
+    var flipTick by remember { mutableStateOf(0) }
+
+    // 圆环:起点、扇区;真正的复制动作由 Feed 执行
+    var ringCenter by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var ringOpen by remember { mutableStateOf(false) }
+    var ringSelected by remember { mutableStateOf<com.nidus.app.ui.common.RingSector?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val ringInnerPx = with(density) { com.nidus.app.ui.common.RingSize.innerRadius.toPx() }
+    val ringOuterPx = with(density) { com.nidus.app.ui.common.RingSize.outerRadius.toPx() }
 
     Box(
         Modifier
@@ -133,30 +140,36 @@ fun AnnouncementScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = PageMetrics.ListH,
-                        top = PageMetrics.ListTop,
-                        end = PageMetrics.ListH,
-                        bottom = PageMetrics.ListBottom,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(PageMetrics.ItemGap),
-                ) {
-                    items(items = shown, key = { it.key }) { item ->
-                        AnnouncementBubble(
-                            item = item,
-                            flipped = !backSet.value.contains(item.key),
-                            onToggleFlip = {
-                                backSet.value = if (backSet.value.contains(item.key)) {
-                                    backSet.value - item.key
-                                } else {
-                                    backSet.value + item.key
-                                }
-                            },
-                        )
-                    }
+                androidx.compose.runtime.key(flipTick) {
+                    AnnouncementFeed(
+                        items = shown,
+                        modifier = Modifier.fillMaxSize(),
+                        ringEnabled = true,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            start = PageMetrics.ListH,
+                            top = PageMetrics.ListTop,
+                            end = PageMetrics.ListH,
+                            bottom = PageMetrics.ListBottom,
+                        ),
+                        onRingStart = { _, position ->
+                            ringCenter = position
+                            ringSelected = null
+                            ringOpen = true
+                        },
+                        onRingMove = { position ->
+                            ringSelected = com.nidus.app.ui.common.sectorAt(
+                                position, ringCenter, ringInnerPx, ringOuterPx,
+                            )
+                        },
+                        onRingEnd = {
+                            ringOpen = false
+                            ringSelected = null
+                        },
+                        onRingCancel = {
+                            ringOpen = false
+                            ringSelected = null
+                        },
+                    )
                 }
             }
         }
@@ -171,9 +184,7 @@ fun AnnouncementScreen(
             onLongPress = {
                 // 和别的页面一致:长按先震一下,表示"按对了"
                 vibrator?.vibrate(android.os.VibrationEffect.createOneShot(80, 255))
-                val ids = shown.map { it.key }
-                val allFront = ids.isNotEmpty() && ids.all { !backSet.value.contains(it) }
-                backSet.value = if (allFront) ids.toSet() else emptySet()
+                flipTick += 1
             },
             // 所有翻页按钮同一套:按住不放会连续翻
             repeatWhileHeld = true,
@@ -182,6 +193,23 @@ fun AnnouncementScreen(
                 .navigationBarsPadding()
                 .padding(BOTTOM_BUTTON_MARGIN),
         )
+
+        // 圆环:只有「复制」亮,其余灰着
+        if (ringOpen) {
+            com.nidus.app.ui.common.NoteRingMenu(
+                center = ringCenter,
+                selected = ringSelected,
+                upgraded = false,
+                enabled = com.nidus.app.ui.common.RingEnabled(
+                    copy = true,
+                    export = false,
+                    edit = false,
+                    delete = false,
+                    todo = false,
+                    up = false,
+                ),
+            )
+        }
     }
 }
 

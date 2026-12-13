@@ -151,6 +151,8 @@ fun DayScreen(
     val announcementRepository = remember { AnnouncementRepository(context) }
     /** 弹窗里的条目;null = 不显示弹窗。 */
     var announceSheet by remember { mutableStateOf<List<Announcement>?>(null) }
+    /** 「关于」弹窗。发布版才填内容,现在只是占位。 */
+    var aboutOpen by remember { mutableStateOf(false) }
     /** 弹窗标题:自动弹写「有新的事」,手点写「7 天内」。 */
     var announceTitle by remember { mutableStateOf("7 天内") }
     /** 「告」上的红点数字,跟着待办实时变。 */
@@ -554,6 +556,7 @@ fun DayScreen(
                         onExportAll = { requestExport() },
                         onRestore = { requestRestore() },
                         onOpenMemorial = { openMemorial() },
+                onOpenAbout = { aboutOpen = true },
                 onOpenAnnouncements = { openAnnouncements() },
                 onOpenAnnouncementPage = onOpenAnnouncements,
                 redDot = redDot,
@@ -778,6 +781,21 @@ fun DayScreen(
             )
         }
 
+        // 「关于」:发布版才填内容
+        if (aboutOpen) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { aboutOpen = false }) {
+                androidx.compose.material3.Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    tonalElevation = 3.dp,
+                ) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text("关于", style = MaterialTheme.typography.titleMedium)
+                        // 正文留空:发布版再填(版本、隐私说明之类)
+                    }
+                }
+            }
+        }
+
         // 公告弹窗:自动弹时是新进入窗口的,手点时是 7 天内全部
         announceSheet?.let { items ->
             AnnouncementSheet(
@@ -839,6 +857,8 @@ private fun DayHeader(
     /** 长按「告」:公告页 */
     onOpenAnnouncementPage: () -> Unit,
     redDot: Int = 0,
+    /** 点「关于」。弹窗归日视图管,DayHeader 只负责发出请求。 */
+    onOpenAbout: () -> Unit,
 ) {
     // 手势块只建一次;用 rememberUpdatedState 保证回调里读到的是最新那份
     val currentOnLongPress by rememberUpdatedState(onLongPress)
@@ -939,6 +959,13 @@ private fun DayHeader(
                         onClick = {
                             menuOpen = false
                             onRestore()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("关于") },
+                        onClick = {
+                            menuOpen = false
+                            onOpenAbout()
                         },
                     )
                 }
