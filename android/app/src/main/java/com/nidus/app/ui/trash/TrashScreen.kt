@@ -226,6 +226,12 @@ fun TrashScreen(
         ringUpgraded = false
     }
 
+    /** 单条翻面:先把这一条收起 —— 展开状态下翻,背面会被撑成全文那么长。 */
+    fun toggleOne(id: String) {
+        expandedIds.value = expandedIds.value - id
+        toggleFlip(id, flippedIds)
+    }
+
     fun flipAll() {
         expandedIds.value = emptySet()
         flippedIds.value = if (flippedIds.value.isEmpty()) {
@@ -344,7 +350,7 @@ fun TrashScreen(
                                         flipped = flippedIds.value.contains(entry.id),
                                         highlighted = ringId == entry.id,
                                         dimmed = ringId != null && ringId != entry.id,
-                                        onToggle = { toggleFlip(entry.id, flippedIds) },
+                                        onToggle = { toggleOne(entry.id) },
                                         onRingStart = { p ->
                                             ringId = entry.id
                                             ringCenter = p
@@ -383,7 +389,7 @@ fun TrashScreen(
                                         flipped = flippedIds.value.contains(entry.id),
                                         highlighted = ringId == entry.id,
                                         dimmed = ringId != null && ringId != entry.id,
-                                        onToggleFlip = { toggleFlip(entry.id, flippedIds) },
+                                        onToggleFlip = { toggleOne(entry.id) },
                                         onLongPressBack = { if (ringId == null) historyEntry = entry },
                                         onRingStart = { p ->
                                             ringId = entry.id
@@ -413,7 +419,7 @@ fun TrashScreen(
                                         flipped = flippedIds.value.contains(entry.id),
                                         highlighted = ringId == entry.id,
                                         dimmed = ringId != null && ringId != entry.id,
-                                        onToggleFlip = { toggleFlip(entry.id, flippedIds) },
+                                        onToggleFlip = { toggleOne(entry.id) },
                                         onLongPressBack = { if (ringId == null) historyEntry = entry },
                                         onRingStart = { p ->
                                             ringId = entry.id
@@ -450,6 +456,10 @@ fun TrashScreen(
             searchable = true,
             onOpenSearch = { if (ringId == null) onOpenSearch() },
             searchHint = "回收站搜索",
+            // 拉到位时震一下(每 500ms 一次) —— 拖到哪才算够,得有个手感
+            vibrate = {
+                vibrator?.vibrate(android.os.VibrationEffect.createOneShot(40, 255))
+            },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()

@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,26 +69,46 @@ fun AnnouncementSheet(
     onOpenAll: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 弹窗尺寸固定,不随内容变:
+    // 一条和十条一样大,展开气泡时边框不动 —— 内容在列表里自己滚。
+    val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val cardHeight = minOf(screenHeight * 0.6f, 420.dp)
+
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp) {
+        Surface(
+            modifier = Modifier.width(300.dp).height(cardHeight),
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 3.dp,
+        ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.size(8.dp))
 
-                if (announcements.isEmpty()) {
-                    Text(
-                        text = "近七天没有要来的",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    AnnouncementFeed(
-                        items = announcements,
-                        modifier = Modifier.heightIn(max = 420.dp),
-                        ringEnabled = false,
-                    )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = if (announcements.isEmpty()) {
+                        Alignment.Center
+                    } else {
+                        Alignment.TopStart
+                    },
+                ) {
+                    if (announcements.isEmpty()) {
+                        Text(
+                            text = "近七天没有要来的",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        AnnouncementFeed(
+                            items = announcements,
+                            modifier = Modifier.fillMaxSize(),
+                            ringEnabled = false,
+                        )
+                    }
                 }
 
                 Spacer(Modifier.size(8.dp))

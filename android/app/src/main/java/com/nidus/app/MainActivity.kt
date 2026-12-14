@@ -55,7 +55,7 @@ private enum class ViewMode { DAY, MONTH, YEAR }
  * 和主层的区别:**上一层不固定** —— 待办可以从日/月/年任何一层开,
  * 关掉就回到原来那一层。所以它不能和主层塞进同一个 when。
  */
-private enum class Overlay { TRASH, TODO, MEMORIAL, SEARCH, ANNOUNCE }
+private enum class Overlay { TRASH, TODO, MEMORIAL, ANNOUNCE }
 
 class MainActivity : FragmentActivity() {
 
@@ -94,6 +94,12 @@ class MainActivity : FragmentActivity() {
     /** 进回收站之前在哪一层 —— 「退出」要回到那里,而不是硬回日视图。 */
     /** 盖在上面的是哪一层;null = 没有。 */
     private val overlay = mutableStateOf<Overlay?>(null)
+
+    /** 历史阅读已解锁:验证过一次后,在回到今天之前不再重复验证。 */
+    private val historyUnlocked = mutableStateOf(false)
+
+    /** 搜索是**再盖一层**,不占 overlay 的位置 —— 底下那一层保持组合,不会被拆。 */
+    private val searchOpen = mutableStateOf(false)
 
     /** 进搜索之前在哪一层;关闭搜索要回到那里。 */
     private val searchScope = mutableStateOf(SearchScope.ACTIVE)
@@ -195,6 +201,7 @@ class MainActivity : FragmentActivity() {
                     var currentMonth by this@MainActivity.currentMonth
                     var currentYear by this@MainActivity.currentYear
                     var overlay by this@MainActivity.overlay
+                    var searchOpen by this@MainActivity.searchOpen
                     var searchScope by this@MainActivity.searchScope
                     var todoArchiving by this@MainActivity.todoArchiving
 
@@ -203,22 +210,28 @@ class MainActivity : FragmentActivity() {
                         searchQuery.value = ""
                         searchGroup.value = TimeGroup.HOUR
                         searchHits.value = emptyList()
-                        overlay = null
+                        // **只关掉搜索这一层**:底下那一层一直在,不重建,也就不会重播进入动画
+                        searchOpen = false
                     }
 
                     // 返回键沿着层级往回退:年 → 月 → 日 → 退出;回收站退回日视图
                     BackHandler(enabled = mode == ViewMode.YEAR) { mode = ViewMode.MONTH }
                     BackHandler(enabled = mode == ViewMode.MONTH) { mode = ViewMode.DAY }
-                    BackHandler(enabled = overlay != null) {
-                        // 搜索关的时候要顺手清空输入,别的层直接关
-                        if (overlay == Overlay.SEARCH) closeSearch() else overlay = null
+                    BackHandler(enabled = overlay != null && !searchOpen) {
+                        // 待办页里还有一档「归档」:归档 → 待办 → 日视图,不要一步退到底
+                        if (overlay == Overlay.TODO && todoArchiving) {
+                            todoArchiving = false
+                        } else {
+                            if (overlay == Overlay.TODO) todoArchiving = false
+                            overlay = null
+                        }
                     }
                     // 搜索浮层自己的返回键在下面对应位置注册 ——
                     // BackHandler 是"后注册的优先",放在这里会被底下页面的处理器抢走
 
                     /** 日 → 月:跨过隐私边界,要指纹。没有指纹的设备直接放行。 */
                     fun openMonth() {
-                        if (!canUseBiometric(this)) {
+                        if (historyUnlocked.value || !canUseBiometric(this)) {
                             currentMonth = YearMonth.from(currentDate)
                             mode = ViewMode.MONTH
                             return
@@ -228,6 +241,7 @@ class MainActivity : FragmentActivity() {
                             title = "查看往日",
                             subtitle = "验证指纹后翻看历史",
                             onSuccess = {
+                                historyUnlocked.value = true
                                 currentMonth = YearMonth.from(currentDate)
                                 mode = ViewMode.MONTH
                             },
@@ -241,11 +255,14 @@ class MainActivity : FragmentActivity() {
                             date = currentDate,
                             flipResetSignal = flipResetSignal.value,
                             onLongPressDate = { openMonth() },
-                            onJumpToToday = { currentDate = LocalDate.now() },
+                            onJumpToToday = {
+                                currentDate = LocalDate.now()
+                                historyUnlocked.value = false
+                            },
                             onOpenTrash = { overlay = Overlay.TRASH },
                             onOpenSearch = {
                                 searchScope = SearchScope.ACTIVE
-                                overlay = Overlay.SEARCH
+                                searchOpen = true
                             },
                             onOpenTodo = { overlay = Overlay.TODO },
                             onOpenAnnouncements = { overlay = Overlay.ANNOUNCE },
@@ -286,6 +303,7 @@ class MainActivity : FragmentActivity() {
                             },
                             onJumpToToday = {
                                 currentDate = LocalDate.now()
+                                historyUnlocked.value = false
                                 currentMonth = YearMonth.now()
                                 mode = ViewMode.DAY
                             },
@@ -301,6 +319,7 @@ class MainActivity : FragmentActivity() {
                             },
                             onJumpToToday = {
                                 currentDate = LocalDate.now()
+                                historyUnlocked.value = false
                                 currentMonth = YearMonth.now()
                                 currentYear = LocalDate.now().year
                                 mode = ViewMode.DAY
@@ -316,11 +335,12 @@ class MainActivity : FragmentActivity() {
                             onExit = { overlay = null },
                             onJumpToToday = {
                                 currentDate = LocalDate.now()
+                                historyUnlocked.value = false
                                 overlay = null
                             },
                             onOpenSearch = {
                                 searchScope = SearchScope.TRASH
-                                overlay = Overlay.SEARCH
+                                searchOpen = true
                             },
                         )
 
@@ -336,7 +356,7 @@ class MainActivity : FragmentActivity() {
                                 // 归档态进来的是「归档搜索」,和待办搜索是两个范围
                                 searchScope = if (archived) SearchScope.ARCHIVED else SearchScope.TODO
                                 todoArchiving = archived
-                                overlay = Overlay.SEARCH
+                                searchOpen = true
                             },
                         )
 
@@ -344,11 +364,29 @@ class MainActivity : FragmentActivity() {
                             onExit = { overlay = null },
                             onOpenSearch = {
                                 searchScope = SearchScope.MEMORIAL
-                                overlay = Overlay.SEARCH
+                                searchOpen = true
                             },
                         )
 
-                        Overlay.SEARCH -> SearchScreen(
+                        Overlay.ANNOUNCE -> AnnouncementScreen(
+                            onClose = { overlay = null },
+                            onJumpToToday = {
+                                overlay = null
+                                mode = ViewMode.DAY
+                                currentDate = LocalDate.now()
+                                historyUnlocked.value = false
+                            },
+                        )
+
+                        null -> Unit
+                    }
+
+                    // 搜索盖在最上面:底下那一层（回收站 / 待办 / 纪念）保持组合,
+                    // 关掉搜索时它不会被拆掉重建 —— 进入动画不会再播一遍
+                    if (searchOpen) {
+                        // 在这里注册才能压过底下页面的返回键
+                        BackHandler { closeSearch() }
+                        SearchScreen(
                             scope = searchScope,
                             query = searchQuery.value,
                             onQueryChange = { searchQuery.value = it },
@@ -358,18 +396,8 @@ class MainActivity : FragmentActivity() {
                             onHitsChange = { searchHits.value = it },
                             onClose = { closeSearch() },
                         )
-
-                        Overlay.ANNOUNCE -> AnnouncementScreen(
-                            onClose = { overlay = null },
-                            onJumpToToday = {
-                                overlay = null
-                                mode = ViewMode.DAY
-                                currentDate = LocalDate.now()
-                            },
-                        )
-
-                        null -> Unit
                     }
+
 
                     // 搜索和公告也是覆盖层,统一在下面这个 when 里 ——
                     // 原来它们各是一个布尔 + 一个 if
@@ -382,6 +410,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // 退到后台就上锁,回到前台要重新验证
+        historyUnlocked.value = false
         flipResetSignal.value += 1
         // 没有宽限时间:一切后台就上锁,回来必须重新验证。
         // 例外:这一次后台是我们自己弹的系统文件选择器。

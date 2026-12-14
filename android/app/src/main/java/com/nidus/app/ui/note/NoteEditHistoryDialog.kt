@@ -3,7 +3,9 @@ package com.nidus.app.ui.note
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -82,8 +84,13 @@ fun NoteEditHistoryDialog(
         with(density) { px.toDp() } + 12.dp
     }
 
+    // 尺寸固定,不随记录条数变 —— 和公告弹窗同一尺寸约定
+    val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val cardHeight = minOf(screenHeight * 0.6f, 420.dp)
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
+            modifier = Modifier.height(cardHeight),
             shape = RoundedCornerShape(16.dp),
             tonalElevation = 3.dp,
         ) {
@@ -114,14 +121,24 @@ fun NoteEditHistoryDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 if (edits.isEmpty()) {
-                    Text(
-                        text = "没有记录",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "没有记录",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
                         items(items = edits, key = { it.id }) { edit ->
                             EditRow(
                         highlight = highlight,

@@ -136,7 +136,8 @@ fun BottomCircleButton(
                         val next = (dx / targetWidth.toPx()).coerceIn(0f, 1f)
                         progress = next
                         atEnd = next >= 1f
-                        if (next >= 1f) reached = true
+                        // 松手那一瞬的位置说了算:拖到够远再拖回来,就不该算进入搜索
+                        reached = next >= 1f
                         change.consume()
                     }
                 }

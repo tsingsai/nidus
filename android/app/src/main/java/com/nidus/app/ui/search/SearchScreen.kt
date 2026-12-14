@@ -312,6 +312,7 @@ fun SearchScreen(
                                         dimmed = ringNoteId != null && ringNoteId != memorial.id,
                                         onToggleFlip = {
                                             if (ringNoteId == null) {
+                                                expandedIds.value = expandedIds.value - memorial.id
                                                 flippedIds.value =
                                                     if (flippedIds.value.contains(memorial.id)) {
                                                         flippedIds.value - memorial.id
@@ -350,6 +351,7 @@ fun SearchScreen(
                                         dimmed = ringNoteId != null && ringNoteId != todo.id,
                                         onToggleFlip = {
                                             if (ringNoteId == null) {
+                                                expandedIds.value = expandedIds.value - todo.id
                                                 flippedIds.value =
                                                     if (flippedIds.value.contains(todo.id)) {
                                                         flippedIds.value - todo.id
@@ -388,6 +390,7 @@ fun SearchScreen(
                                         dimmed = ringNoteId != null && ringNoteId != note.id,
                                         onToggle = {
                                             if (ringNoteId == null) {
+                                                expandedIds.value = expandedIds.value - note.id
                                                 flippedIds.value =
                                                     if (flippedIds.value.contains(note.id)) {
                                                         flippedIds.value - note.id
