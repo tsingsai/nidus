@@ -184,7 +184,7 @@ class MainActivity : FragmentActivity() {
         // 只在调试包生效,正式包不会跑。
         if (BuildConfig.DEBUG) {
             CoroutineScope(Dispatchers.IO).launch {
-                SeedData.seedIfEmpty(NidusDatabase.get(applicationContext))
+                SeedData.seedForBackupTest(NidusDatabase.get(applicationContext), applicationContext)
             }
         }
 

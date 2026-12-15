@@ -15,6 +15,7 @@ import com.nidus.app.data.note.NoteDao
 import com.nidus.app.data.note.NoteEntity
 import com.nidus.app.data.todo.TodoDao
 import com.nidus.app.data.todo.TodoEntity
+import com.nidus.app.data.announce.AnnounceSeenEntity
 
 /**
  * 开发期用的测试数据。
@@ -41,7 +42,11 @@ object SeedData {
     /** 造多少个月的、从哪个月开始。 */
     private val START_MONTH = YearMonth.of(2025, 1)
 
-    suspend fun seedIfEmpty(db: NidusDatabase) {
+    /** 备份验证用的数据版本。变了就重新生成。 */
+    private const val PREFS = "nidus_prefs"
+    private const val FLAG = "seed_backup_v1"
+
+    private suspend fun seedIfEmpty(db: NidusDatabase) {
         val dao = db.noteDao()
         val now = LocalDateTime.now()
 
@@ -61,6 +66,184 @@ object SeedData {
         // 回收站里要有东西可看:把几条记事移进去(只在回收站为空时补一次)
         if (dao.allTrashNotes().isEmpty()) {
             seedTrash(dao, now)
+        }
+    }
+
+    /**
+     * 备份验证专用:一次性把覆盖全部检查项的数据造出来。
+     *
+     * 与 [seedIfEmpty] 不同:**它会先清空全部数据**,然后重写。
+     * 由 SharedPreferences 里的一个标记控制,只在标记不在时跑一次 ——
+     * 恢复备份之后重启 App 不会再被它覆盖。
+     */
+    suspend fun seedForBackupTest(db: NidusDatabase, context: android.content.Context) {
+        val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        if (prefs.getBoolean(FLAG, false)) return
+
+        val dao = db.noteDao()
+        val now = LocalDateTime.now()
+
+        // 先清空,不保留旧数据
+        dao.clearNotes()
+        dao.clearAllEdits()
+        dao.clearTodos()
+        dao.clearMemorials()
+        dao.clearAnnounceSeen()
+
+        seedNotes(dao, now)
+        seedLongNotes(dao, now)
+        seedTrash(dao, now)
+        seedTodos(dao, db.todoDao(), now)
+        seedMemorials(db.memorialDao(), now)
+        seedExtras(db, now)
+
+        prefs.edit().putBoolean(FLAG, true).apply()
+    }
+
+    /**
+     * 原有数据没覆盖到的、备份清单里要验的几样:
+     *   归档的待办、回收站里的待办、有第二版的纪念、回收站里的纪念、
+     *   公告的"弹过"标记
+     */
+    private suspend fun seedExtras(db: NidusDatabase, now: LocalDateTime) {
+        val zone = ZoneId.systemDefault()
+        val todoDao = db.todoDao()
+        val memorialDao = db.memorialDao()
+        val noteDao = db.noteDao()
+
+        // ---- 归档的待办(两条:一条有日期,一条没有) ----
+        val archivedAt = now.minusDays(2).toMillis(zone)
+        listOf(
+            Triple("已归档的待办 A", now.plusDays(3).toMillis(zone), true),
+            Triple("已归档的待办 B", 0L, true),
+        ).forEach { (text, dueMillis, done) ->
+            val id = UUID.randomUUID().toString()
+            val createdAt = now.minusDays(5).toMillis(zone)
+            todoDao.upsert(
+                TodoEntity(
+                    id = id,
+                    noteId = null,
+                    text = text,
+                    due = dueMillis,
+                    done = done,
+                    archivedAt = archivedAt,
+                    deletedAt = 0,
+                    createdAt = createdAt,
+                    savedAt = archivedAt,
+                )
+            )
+            todoDao.insertEdit(
+                EditEntity(
+                    id = UUID.randomUUID().toString(),
+                    ownerType = EditEntity.TODO,
+                    ownerId = id,
+                    content = text,
+                    due = dueMillis,
+                    done = done,
+                    startedAt = createdAt,
+                    savedAt = archivedAt,
+                )
+            )
+        }
+
+        // ---- 回收站里的待办 ----
+        run {
+            val id = UUID.randomUUID().toString()
+            val createdAt = now.minusDays(3).toMillis(zone)
+            val deletedAt = now.minusHours(2).toMillis(zone)
+            todoDao.upsert(
+                TodoEntity(
+                    id = id,
+                    noteId = noteDao.allNotes().firstOrNull()?.id,
+                    text = "回收站里的待办",
+                    due = now.plusDays(2).toMillis(zone),
+                    done = false,
+                    archivedAt = 0,
+                    deletedAt = deletedAt,
+                    createdAt = createdAt,
+                    savedAt = createdAt,
+                )
+            )
+            todoDao.insertEdit(
+                EditEntity(
+                    id = UUID.randomUUID().toString(),
+                    ownerType = EditEntity.TODO,
+                    ownerId = id,
+                    content = "回收站里的待办",
+                    due = now.plusDays(2).toMillis(zone),
+                    done = false,
+                    startedAt = createdAt,
+                    savedAt = createdAt,
+                )
+            )
+        }
+
+        // ---- 纪念:挑一条再造第二版;再造一条进回收站 ----
+        val memorials = noteDao.allMemorialsForBackup()
+        if (memorials.isNotEmpty()) {
+            val m = memorials.first()
+            val later = now.minusDays(1).toMillis(zone)
+            val edited = m.copy(content = m.content + "(改1)", savedAt = later)
+            memorialDao.edit(
+                edited,
+                EditEntity(
+                    id = UUID.randomUUID().toString(),
+                    ownerType = EditEntity.MEMORIAL,
+                    ownerId = m.id,
+                    content = edited.content,
+                    startedAt = later,
+                    savedAt = later,
+                ),
+            )
+        }
+        run {
+            val id = UUID.randomUUID().toString()
+            val createdAt = now.minusDays(30).toMillis(zone)
+            val deletedAt = now.minusHours(1).toMillis(zone)
+            memorialDao.create(
+                memorial = MemorialEntity(
+                    id = id,
+                    month = 6,
+                    day = 18,
+                    year = now.year,
+                    startYear = now.year,
+                    content = "回收站里的纪念",
+                    deletedAt = deletedAt,
+                    createdAt = createdAt,
+                    savedAt = createdAt,
+                ),
+                firstEdit = EditEntity(
+                    id = UUID.randomUUID().toString(),
+                    ownerType = EditEntity.MEMORIAL,
+                    ownerId = id,
+                    content = "回收站里的纪念",
+                    startedAt = createdAt,
+                    savedAt = createdAt,
+                ),
+            )
+        }
+
+        // ---- 公告的"弹过"标记:挑一条 3~6 天内到期的待办与一条纪念 ----
+        val seenDao = db.announceSeenDao()
+        val dueTodo = noteDao.allTodosForBackup().firstOrNull {
+            it.deletedAt == 0L && !it.done && it.due > now.toMillis(zone) &&
+                it.due < now.plusDays(7).toMillis(zone)
+        }
+        dueTodo?.let {
+            seenDao.markSeen(
+                AnnounceSeenEntity(
+                    key = "todo:${it.id}:7",
+                    seenAt = now.toMillis(zone),
+                )
+            )
+        }
+        memorials.firstOrNull()?.let { m ->
+            seenDao.markSeen(
+                AnnounceSeenEntity(
+                    key = "memorial:${m.id}:7",
+                    seenAt = now.toMillis(zone),
+                )
+            )
         }
     }
 
