@@ -16,13 +16,15 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import com.nidus.app.data.db.DbKey
-import com.nidus.app.data.edit.EditEntity
+import com.nidus.app.data.announce.AnnounceSeenEntity
 import com.nidus.app.data.db.NidusDatabase
+import com.nidus.app.data.edit.EditEntity
+import com.nidus.app.data.memorial.MemorialEntity
 import com.nidus.app.data.note.NoteEntity
+import com.nidus.app.data.todo.TodoEntity
 
 /**
- * 导出全部记事。
+ * 导出全部数据。
  *
  * 流程:
  *   读库 → 变成 JSON(明文,只存在于内存) → 用**用户自己的口令**加密 → 写成文件
@@ -36,11 +38,14 @@ import com.nidus.app.data.note.NoteEntity
  *   [16 字节] salt(每次随机)
  *   [12 字节] IV(每次随机)
  *   [剩余]   AES-GCM 密文
+ *
+ * 备份的内容(v2):**全部文字记录** —— 记事、待办、纪念、所有版本记录、
+ * 回收站里的东西、公告的"弹过"标记。界面上的颜色等纯显示信息不进备份。
  */
 object Backup {
 
     private const val MAGIC = "NIDS"
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
     private const val ITERATIONS = 100_000
     private const val KEY_BYTES = 32
     private const val SALT_BYTES = 16
@@ -59,11 +64,15 @@ object Backup {
      */
     suspend fun export(context: Context, uri: Uri, passphrase: String) = withContext(Dispatchers.IO) {
         val dao = NidusDatabase.get(context).noteDao()
-        val notes = dao.allNotes()
-        val edits = dao.allEdits()
 
         // 明文 JSON 只活在内存里:不写临时文件、不进剪贴板
-        val plain = buildJson(notes, edits).toByteArray(Charsets.UTF_8)
+        val plain = buildJson(
+            notes = dao.allNotesForBackup(),
+            todos = dao.allTodosForBackup(),
+            memorials = dao.allMemorialsForBackup(),
+            edits = dao.allEditsForBackup(),
+            announceSeen = dao.allAnnounceSeenForBackup(),
+        ).toByteArray(Charsets.UTF_8)
         val bytes = encrypt(plain, passphrase)
 
         context.contentResolver.openOutputStream(uri)?.use { stream ->
@@ -76,6 +85,8 @@ object Backup {
      *
      * 口令不对或文件被改过时,AES-GCM 会校验失败并抛异常 —— 这时一行数据都不会动。
      * 返回恢复了多少条记事。
+     *
+     * 能读两种格式:v1(只有记事)与 v2(全部文字记录)。
      */
     suspend fun restore(context: Context, uri: Uri, passphrase: String): Int =
         withContext(Dispatchers.IO) {
@@ -84,82 +95,250 @@ object Backup {
 
             val plain = decrypt(bytes, passphrase)
             val root = JSONObject(String(plain, Charsets.UTF_8))
-            val notesJson = root.optJSONArray("notes") ?: error("文件内容不完整")
+            val dao = NidusDatabase.get(context).noteDao()
 
-            val notes = ArrayList<NoteEntity>(notesJson.length())
-            val edits = ArrayList<EditEntity>()
+            if (root.optInt("version", 1) >= 2) {
+                val notes = parseNotes(root.getJSONArray("notes"))
+                val todos = parseTodos(root.optJSONArray("todos"))
+                val memorials = parseMemorials(root.optJSONArray("memorials"))
+                val edits = parseEdits(root.optJSONArray("edits"))
+                val seen = parseAnnounceSeen(root.optJSONArray("announceSeen"))
 
-            for (i in 0 until notesJson.length()) {
-                val noteJson = notesJson.getJSONObject(i)
-                val noteId = noteJson.getString("id")
-                val editsJson = noteJson.optJSONArray("edits")
+                dao.replaceAllV2(notes, todos, memorials, edits, seen)
+                notes.size
+            } else {
+                // v1:只有记事,版本记录嵌在每条记事下面
+                val notesJson = root.optJSONArray("notes") ?: error("文件内容不完整")
+                val notes = ArrayList<NoteEntity>(notesJson.length())
+                val edits = ArrayList<EditEntity>()
 
-                // 老备份里没有 activeSeconds —— 那就按每一版的时间重新累加,
-                // 否则恢复之后正面会显示"用时 0 秒"。
-                var recomputedSeconds = 0L
-                if (editsJson != null) {
-                    for (j in 0 until editsJson.length()) {
-                        val editJson = editsJson.getJSONObject(j)
-                        val startedAt = editJson.getLong("startedAt")
-                        val savedAt = editJson.getLong("savedAt")
-                        recomputedSeconds += ((savedAt - startedAt) / 1000).coerceAtLeast(0)
+                for (i in 0 until notesJson.length()) {
+                    val noteJson = notesJson.getJSONObject(i)
+                    val noteId = noteJson.getString("id")
+                    val editsJson = noteJson.optJSONArray("edits")
 
-                        edits += EditEntity(
-                            id = UUID.randomUUID().toString(),
-                            ownerType = EditEntity.NOTE,
-                            ownerId = noteId,
-                            content = editJson.getString("content"),
-                            startedAt = startedAt,
-                            savedAt = savedAt,
-                        )
+                    // 老备份里没有 activeSeconds —— 那就按每一版的时间重新累加,
+                    // 否则恢复之后正面会显示"用时 0 秒"。
+                    var recomputedSeconds = 0L
+                    if (editsJson != null) {
+                        for (j in 0 until editsJson.length()) {
+                            val editJson = editsJson.getJSONObject(j)
+                            val startedAt = editJson.getLong("startedAt")
+                            val savedAt = editJson.getLong("savedAt")
+                            recomputedSeconds += ((savedAt - startedAt) / 1000).coerceAtLeast(0)
+
+                            edits += EditEntity(
+                                id = UUID.randomUUID().toString(),
+                                ownerType = EditEntity.NOTE,
+                                ownerId = noteId,
+                                content = editJson.getString("content"),
+                                startedAt = startedAt,
+                                savedAt = savedAt,
+                            )
+                        }
                     }
+
+                    notes += NoteEntity(
+                        id = noteId,
+                        content = noteJson.getString("content"),
+                        createdAt = noteJson.getLong("createdAt"),
+                        savedAt = noteJson.getLong("savedAt"),
+                        editCount = noteJson.optInt("editCount", 0),
+                        activeSeconds = noteJson.optLong("activeSeconds", recomputedSeconds)
+                            .takeIf { it > 0 } ?: recomputedSeconds,
+                    )
                 }
 
-                notes += NoteEntity(
-                    id = noteId,
-                    content = noteJson.getString("content"),
-                    createdAt = noteJson.getLong("createdAt"),
-                    savedAt = noteJson.getLong("savedAt"),
-                    editCount = noteJson.optInt("editCount", 0),
-                    activeSeconds = noteJson.optLong("activeSeconds", recomputedSeconds)
-                        .takeIf { it > 0 } ?: recomputedSeconds,
+                // 老备份里没有待办 / 纪念 / 弹过标记 —— 恢复时这三张表清空,
+                // 和"整个替换"的语义保持一致
+                dao.replaceAllV2(
+                    notes = notes,
+                    todos = emptyList(),
+                    memorials = emptyList(),
+                    edits = edits,
+                    announceSeen = emptyList(),
                 )
+                notes.size
             }
-
-            NidusDatabase.get(context).noteDao().replaceAll(notes, edits)
-            notes.size
         }
 
-    private fun buildJson(notes: List<NoteEntity>, edits: List<EditEntity>): String {
-        val editsByNote = edits.groupBy { it.ownerId }
-        val noteArray = JSONArray()
+    // ------------------------------------------------------------ 导出:组装 JSON v2
 
-        notes.forEach { note ->
-            val noteJson = JSONObject()
-            noteJson.put("id", note.id)
-            noteJson.put("createdAt", note.createdAt)
-            noteJson.put("savedAt", note.savedAt)
-            noteJson.put("editCount", note.editCount)
-            noteJson.put("activeSeconds", note.activeSeconds)
-            noteJson.put("content", note.content)
-
-            val versionArray = JSONArray()
-            editsByNote[note.id]?.sortedBy { it.savedAt }?.forEach { edit ->
-                val editJson = JSONObject()
-                editJson.put("startedAt", edit.startedAt)
-                editJson.put("savedAt", edit.savedAt)
-                editJson.put("content", edit.content)
-                versionArray.put(editJson)
-            }
-            noteJson.put("edits", versionArray)
-            noteArray.put(noteJson)
-        }
-
+    private fun buildJson(
+        notes: List<NoteEntity>,
+        todos: List<TodoEntity>,
+        memorials: List<MemorialEntity>,
+        edits: List<EditEntity>,
+        announceSeen: List<AnnounceSeenEntity>,
+    ): String {
         val root = JSONObject()
         root.put("version", FORMAT_VERSION)
         root.put("exportedAt", System.currentTimeMillis())
+
+        val noteArray = JSONArray()
+        notes.forEach { note ->
+            noteArray.put(JSONObject().apply {
+                put("id", note.id)
+                put("createdAt", note.createdAt)
+                put("savedAt", note.savedAt)
+                put("editCount", note.editCount)
+                put("activeSeconds", note.activeSeconds)
+                put("deletedAt", note.deletedAt)
+                put("ownerId", note.ownerId)
+                put("content", note.content)
+            })
+        }
         root.put("notes", noteArray)
+
+        val todoArray = JSONArray()
+        todos.forEach { todo ->
+            todoArray.put(JSONObject().apply {
+                put("id", todo.id)
+                put("noteId", todo.noteId ?: JSONObject.NULL)
+                put("text", todo.text)
+                put("due", todo.due)
+                put("done", todo.done)
+                put("archivedAt", todo.archivedAt)
+                put("deletedAt", todo.deletedAt)
+                put("createdAt", todo.createdAt)
+                put("savedAt", todo.savedAt)
+            })
+        }
+        root.put("todos", todoArray)
+
+        val memorialArray = JSONArray()
+        memorials.forEach { m ->
+            memorialArray.put(JSONObject().apply {
+                put("id", m.id)
+                put("month", m.month)
+                put("day", m.day)
+                put("year", m.year)
+                put("startYear", m.startYear)
+                put("content", m.content)
+                put("deletedAt", m.deletedAt)
+                put("createdAt", m.createdAt)
+                put("savedAt", m.savedAt)
+            })
+        }
+        root.put("memorials", memorialArray)
+
+        val editArray = JSONArray()
+        edits.forEach { edit ->
+            editArray.put(JSONObject().apply {
+                put("id", edit.id)
+                put("ownerType", edit.ownerType)
+                put("ownerId", edit.ownerId)
+                put("content", edit.content)
+                put("due", edit.due)
+                put("done", edit.done)
+                put("startedAt", edit.startedAt)
+                put("savedAt", edit.savedAt)
+            })
+        }
+        root.put("edits", editArray)
+
+        val seenArray = JSONArray()
+        announceSeen.forEach { item ->
+            seenArray.put(JSONObject().apply {
+                put("key", item.key)
+                put("seenAt", item.seenAt)
+            })
+        }
+        root.put("announceSeen", seenArray)
+
         return root.toString()
+    }
+
+    // ------------------------------------------------------------ 恢复:解析 JSON v2
+
+    private fun parseNotes(array: JSONArray): List<NoteEntity> {
+        val out = ArrayList<NoteEntity>(array.length())
+        for (i in 0 until array.length()) {
+            val n = array.getJSONObject(i)
+            out += NoteEntity(
+                id = n.getString("id"),
+                content = n.getString("content"),
+                createdAt = n.getLong("createdAt"),
+                savedAt = n.getLong("savedAt"),
+                editCount = n.optInt("editCount", 0),
+                activeSeconds = n.optLong("activeSeconds", 0),
+                deletedAt = n.optLong("deletedAt", 0),
+                ownerId = n.optString("ownerId", "local"),
+            )
+        }
+        return out
+    }
+
+    private fun parseTodos(array: JSONArray?): List<TodoEntity> {
+        if (array == null) return emptyList()
+        val out = ArrayList<TodoEntity>(array.length())
+        for (i in 0 until array.length()) {
+            val t = array.getJSONObject(i)
+            out += TodoEntity(
+                id = t.getString("id"),
+                noteId = if (t.isNull("noteId")) null else t.optString("noteId").takeIf { it.isNotEmpty() },
+                text = t.getString("text"),
+                due = t.optLong("due", 0),
+                done = t.optBoolean("done", false),
+                archivedAt = t.optLong("archivedAt", 0),
+                deletedAt = t.optLong("deletedAt", 0),
+                createdAt = t.getLong("createdAt"),
+                savedAt = t.getLong("savedAt"),
+            )
+        }
+        return out
+    }
+
+    private fun parseMemorials(array: JSONArray?): List<MemorialEntity> {
+        if (array == null) return emptyList()
+        val out = ArrayList<MemorialEntity>(array.length())
+        for (i in 0 until array.length()) {
+            val m = array.getJSONObject(i)
+            out += MemorialEntity(
+                id = m.getString("id"),
+                month = m.getInt("month"),
+                day = m.getInt("day"),
+                year = m.getInt("year"),
+                startYear = m.optInt("startYear", m.getInt("year")),
+                content = m.getString("content"),
+                deletedAt = m.optLong("deletedAt", 0),
+                createdAt = m.getLong("createdAt"),
+                savedAt = m.getLong("savedAt"),
+            )
+        }
+        return out
+    }
+
+    private fun parseEdits(array: JSONArray?): List<EditEntity> {
+        if (array == null) return emptyList()
+        val out = ArrayList<EditEntity>(array.length())
+        for (i in 0 until array.length()) {
+            val e = array.getJSONObject(i)
+            out += EditEntity(
+                id = e.getString("id"),
+                ownerType = e.getString("ownerType"),
+                ownerId = e.getString("ownerId"),
+                content = e.getString("content"),
+                due = e.optLong("due", 0),
+                done = e.optBoolean("done", false),
+                startedAt = e.getLong("startedAt"),
+                savedAt = e.getLong("savedAt"),
+            )
+        }
+        return out
+    }
+
+    private fun parseAnnounceSeen(array: JSONArray?): List<AnnounceSeenEntity> {
+        if (array == null) return emptyList()
+        val out = ArrayList<AnnounceSeenEntity>(array.length())
+        for (i in 0 until array.length()) {
+            val s = array.getJSONObject(i)
+            out += AnnounceSeenEntity(
+                key = s.getString("key"),
+                seenAt = s.optLong("seenAt", 0),
+            )
+        }
+        return out
     }
 
     private fun encrypt(plain: ByteArray, passphrase: String): ByteArray {
@@ -188,7 +367,8 @@ object Backup {
         require(magic == MAGIC) { "这不是 Nidus 的备份文件" }
 
         val version = bytes[MAGIC.length].toInt()
-        require(version == FORMAT_VERSION) { "备份文件版本不支持：$version" }
+        // v1 的文件也要能读 —— 旧备份不能因为格式升级就打不开
+        require(version in 1..FORMAT_VERSION) { "备份文件版本不支持:$version" }
 
         val salt = bytes.copyOfRange(headerSize, headerSize + SALT_BYTES)
         val iv = bytes.copyOfRange(headerSize + SALT_BYTES, headerSize + SALT_BYTES + IV_BYTES)

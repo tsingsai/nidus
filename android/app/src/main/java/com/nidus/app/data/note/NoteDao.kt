@@ -7,6 +7,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 import com.nidus.app.data.edit.EditEntity
+import com.nidus.app.data.announce.AnnounceSeenEntity
+import com.nidus.app.data.memorial.MemorialEntity
+import com.nidus.app.data.todo.TodoEntity
 
 /**
  * 对 note 表、以及 edit 表里 `owner_type = 'note'` 那些行的读写入口。
@@ -146,5 +149,69 @@ abstract class NoteDao {
         clearEdits()
         insertNotes(notes)
         insertEdits(edits)
+    }
+    // ---- 恢复备份用(格式 v2:全部文字数据) ----
+
+    @Query("SELECT * FROM note ORDER BY created_at ASC")
+    abstract suspend fun allNotesForBackup(): List<NoteEntity>
+
+    @Query("SELECT * FROM edit")
+    abstract suspend fun allEditsForBackup(): List<EditEntity>
+
+    @Query("SELECT * FROM todo ORDER BY created_at ASC")
+    abstract suspend fun allTodosForBackup(): List<TodoEntity>
+
+    @Query("SELECT * FROM memorial ORDER BY month ASC, day ASC")
+    abstract suspend fun allMemorialsForBackup(): List<MemorialEntity>
+
+    @Query("SELECT * FROM announce_seen")
+    abstract suspend fun allAnnounceSeenForBackup(): List<AnnounceSeenEntity>
+
+    @Query("DELETE FROM edit")
+    abstract suspend fun clearAllEdits()
+
+    @Query("DELETE FROM todo")
+    abstract suspend fun clearTodos()
+
+    @Query("DELETE FROM memorial")
+    abstract suspend fun clearMemorials()
+
+    @Query("DELETE FROM announce_seen")
+    abstract suspend fun clearAnnounceSeen()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertTodos(todos: List<TodoEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertMemorials(memorials: List<MemorialEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertAllEdits(edits: List<EditEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertAnnounceSeen(items: List<AnnounceSeenEntity>)
+
+    /**
+     * 用备份的内容**整个替换**全部数据:记事、待办、纪念、所有版本记录、公告的弹过标记。
+     * 放在一个事务里 —— 中途出错就回滚,不会出现"清空了但没写进去"的半死状态。
+     */
+    @Transaction
+    open suspend fun replaceAllV2(
+        notes: List<NoteEntity>,
+        todos: List<TodoEntity>,
+        memorials: List<MemorialEntity>,
+        edits: List<EditEntity>,
+        announceSeen: List<AnnounceSeenEntity>,
+    ) {
+        clearNotes()
+        clearAllEdits()
+        clearTodos()
+        clearMemorials()
+        clearAnnounceSeen()
+        insertNotes(notes)
+        insertTodos(todos)
+        insertMemorials(memorials)
+        insertAllEdits(edits)
+        insertAnnounceSeen(announceSeen)
     }
 }

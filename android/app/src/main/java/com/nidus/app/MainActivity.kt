@@ -153,7 +153,7 @@ class MainActivity : FragmentActivity() {
                     restoreError.value = null
                     Toast.makeText(
                         applicationContext,
-                        "已恢复 $count 条记事",
+                        "已恢复全部数据(记事 $count 条)",
                         Toast.LENGTH_LONG,
                     ).show()
                 }
