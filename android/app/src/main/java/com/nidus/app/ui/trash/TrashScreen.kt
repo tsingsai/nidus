@@ -169,6 +169,7 @@ fun TrashScreen(
     }
 
     val listState = rememberLazyListState()
+    /** 已经翻到**背面**的那些 —— 默认空,即全部显示正面。 */
     val flippedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
     /** 哪些记事的正文展开了。 */
     val expandedIds = remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -347,7 +348,7 @@ fun TrashScreen(
                                 TrashKind.NOTE -> entry.note?.let { note ->
                                     NoteBubble(
                                         note = note,
-                                        flipped = flippedIds.value.contains(entry.id),
+                                        flipped = !flippedIds.value.contains(entry.id),
                                         highlighted = ringId == entry.id,
                                         dimmed = ringId != null && ringId != entry.id,
                                         onToggle = { toggleOne(entry.id) },
@@ -386,7 +387,7 @@ fun TrashScreen(
                                 TrashKind.TODO -> entry.todo?.let { todo ->
                                     TodoBubble(
                                         todo = todo,
-                                        flipped = flippedIds.value.contains(entry.id),
+                                        flipped = !flippedIds.value.contains(entry.id),
                                         highlighted = ringId == entry.id,
                                         dimmed = ringId != null && ringId != entry.id,
                                         onToggleFlip = { toggleOne(entry.id) },
@@ -416,7 +417,7 @@ fun TrashScreen(
                                         memorial = memorial,
                                         thisYear = LocalDateTime.now().year,
                                         showDateOnFront = true,
-                                        flipped = flippedIds.value.contains(entry.id),
+                                        flipped = !flippedIds.value.contains(entry.id),
                                         highlighted = ringId == entry.id,
                                         dimmed = ringId != null && ringId != entry.id,
                                         onToggleFlip = { toggleOne(entry.id) },

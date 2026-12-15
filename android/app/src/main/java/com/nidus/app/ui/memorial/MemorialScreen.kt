@@ -436,7 +436,7 @@ fun MemorialScreen(
             AlertDialog(
                 onDismissRequest = { purgeTarget = null },
                 title = { Text("删除这个碑？") },
-                text = { Text("碑不进回收站，删掉就没了。") },
+                text = { Text("它会移入回收站，之后可以恢复。") },
                 confirmButton = {
                     TextButton(
                         onClick = {
