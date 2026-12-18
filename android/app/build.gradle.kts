@@ -4,6 +4,11 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+ksp {
+    // Room 把每个数据库版本的 schema 导出到这里(schemas/)
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.nidus.app"
     compileSdk {

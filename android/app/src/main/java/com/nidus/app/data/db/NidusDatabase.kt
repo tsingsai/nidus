@@ -24,8 +24,9 @@ import com.nidus.app.data.todo.TodoEntity
  * 库名是 `nidus_enc.db` —— 和以前的明文库 `nidus.db` 分开。
  * 旧文件留在原处不读,里面是测试数据,需要时手动删。
  *
- * version = 15:todo / memorial 加 deleted_at —— 回收站要装三种东西。
- * **破坏性迁移**:版本变化时清空重建,不写迁移脚本。发布前必须换成正规模移。
+ * version = 17
+ * **不使用破坏性回退**:以后改表结构必须写 Migration(旧, 新)。
+ * 没写迁移时 Room 会在启动时抛异常(数据还在,不会清库)。
  */
 @Database(
     entities = [
@@ -36,7 +37,8 @@ import com.nidus.app.data.todo.TodoEntity
         AnnounceSeenEntity::class,
     ],
     version = 17,
-    exportSchema = false,
+    // 导出表结构的 JSON(schemas/),以后写迁移与迁移测试时用
+    exportSchema = true,
 )
 abstract class NidusDatabase : RoomDatabase() {
 
@@ -70,7 +72,6 @@ abstract class NidusDatabase : RoomDatabase() {
                     .openHelperFactory(
                         SupportOpenHelperFactory(DbKey.passphrase(context))
                     )
-                    .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }
             }
