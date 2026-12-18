@@ -781,16 +781,30 @@ fun DayScreen(
             )
         }
 
-        // 「关于」:发布版才填内容
+        // 「关于」:名字居中放大,版本号在下一行用小字
         if (aboutOpen) {
             androidx.compose.ui.window.Dialog(onDismissRequest = { aboutOpen = false }) {
                 androidx.compose.material3.Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                     tonalElevation = 3.dp,
                 ) {
-                    Column(Modifier.padding(20.dp)) {
-                        Text("关于", style = MaterialTheme.typography.titleMedium)
-                        // 正文留空:发布版再填(版本、隐私说明之类)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 40.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "Nidus",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = "版本 ${com.nidus.app.BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
