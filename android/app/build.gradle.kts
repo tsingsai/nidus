@@ -26,6 +26,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 调试包用另一个包名（com.nidus.app.debug）—— 和正式包并存,
+            // 各自的签名、数据互不影响。
+            applicationIdSuffix = ".debug"
+            // 版本号带上 -debug,和正式包区分开
+            versionNameSuffix = "-debug"
+        }
         release {
             // 签名不在这里配:正式包由 Android Studio 的
             // 「Generate Signed App Bundle or APK」向导在构建时提供 keystore,

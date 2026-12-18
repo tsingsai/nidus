@@ -1,0 +1,4 @@
+<resources>
+    <!-- 调试包的桌面名称,和正式包区分开 -->
+    <string name="app_name">Nidus debug</string>
+</resources>
