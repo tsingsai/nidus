@@ -15,6 +15,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.CoroutineScope
@@ -24,11 +44,11 @@ import java.time.LocalDate
 import java.time.YearMonth
 import com.nidus.app.ui.lock.AppLockScreen
 import com.nidus.app.data.backup.Backup
+import com.nidus.app.data.db.NidusDatabase
 import com.nidus.app.ui.announce.AnnouncementScreen
 import com.nidus.app.ui.day.DayScreen
 import com.nidus.app.ui.memorial.MemorialScreen
 import com.nidus.app.ui.day.MonthScreen
-import com.nidus.app.data.db.NidusDatabase
 import com.nidus.app.ui.theme.NidusTheme
 import com.nidus.app.ui.model.SearchHit
 import com.nidus.app.ui.model.SearchScope
@@ -112,6 +132,13 @@ class MainActivity : FragmentActivity() {
     private val searchGroup = mutableStateOf(TimeGroup.HOUR)
     private val searchHits = mutableStateOf<List<SearchHit>>(emptyList())
 
+    /** 导出 / 恢复进行中的终端式进度。 */
+    private val backupRunning = mutableStateOf(false)
+    private val backupTitle = mutableStateOf("")
+    private val backupLines = mutableStateOf<List<String>>(emptyList())
+    /** 成功之后弹窗不自动关:等用户看完点「关闭」。 */
+    private val backupFinished = mutableStateOf(false)
+
     /** 这次切后台是我们自己弹了文件选择器,不要上锁。 */
     private var skipNextLock = false
 
@@ -122,17 +149,68 @@ class MainActivity : FragmentActivity() {
         pendingPassphrase = ""
         if (uri == null || passphrase.isEmpty()) return@registerForActivityResult
 
+        beginBackupProgress("正在导出")
         CoroutineScope(Dispatchers.IO).launch {
-            val message = try {
-                Backup.export(applicationContext, uri, passphrase)
-                "已导出"
+            val ok = try {
+                Backup.export(applicationContext, uri, passphrase) { line ->
+                    appendBackupLine(line)
+                }
+                true
             } catch (e: Exception) {
-                "导出失败：${e.message}"
+                appendBackupLine("导出失败：${e.message}")
+                false
             }
-            runOnUiThread {
-                Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+            if (ok) {
+                // 成功:弹窗留在屏幕上,直到用户点「关闭」
+                markBackupSuccess()
+            } else {
+                // 失败也停住,让用户看清原因
+                markBackupFailed("导出失败")
             }
         }
+    }
+
+    /** 导出 / 恢复的终端式进度:标题 + 一行行追加的文本。 */
+    private fun beginBackupProgress(title: String) {
+        runOnUiThread {
+            backupTitle.value = title
+            backupLines.value = emptyList()
+            backupRunning.value = true
+        }
+    }
+
+    private fun appendBackupLine(line: String) {
+        runOnUiThread {
+            backupLines.value = (backupLines.value + line).takeLast(200)
+        }
+    }
+
+    private fun endBackupProgress() {
+        runOnUiThread {
+            backupRunning.value = false
+            backupFinished.value = false
+        }
+    }
+
+    /** 成功:停在完成状态,弹窗不自动关。 */
+    private fun markBackupSuccess() {
+        runOnUiThread {
+            backupTitle.value = backupTitle.value.replace("正在", "") + "完成"
+            backupFinished.value = true
+        }
+    }
+
+    /** 失败:同样停住,让用户看清错误;点关闭后再走原来的错误提示。 */
+    private fun markBackupFailed(title: String) {
+        runOnUiThread {
+            backupTitle.value = title
+            backupFinished.value = true
+        }
+    }
+
+    /** 用户点「关闭」(或完成后点外面 / 按返回)。 */
+    private fun closeBackupProgress() {
+        endBackupProgress()
     }
 
     private val restoreLauncher = registerForActivityResult(
@@ -145,18 +223,36 @@ class MainActivity : FragmentActivity() {
     /** 真正执行恢复。失败时保留口令框,把原因显示在里面。 */
     private fun restore(uri: Uri, passphrase: String) {
         restoreError.value = null
+        beginBackupProgress("正在恢复")
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val count = Backup.restore(applicationContext, uri, passphrase)
+                val count = Backup.restore(applicationContext, uri, passphrase) { line ->
+                    appendBackupLine(line)
+                }
+                // 整个库换掉了:回到日视图今天,免得其它层显示的是换库前的旧数据
                 runOnUiThread {
                     pendingRestoreUri.value = null
                     restoreError.value = null
+                    mode.value = ViewMode.DAY
+                    currentDate.value = LocalDate.now()
+                    currentMonth.value = YearMonth.now()
+                    currentYear.value = LocalDate.now().year
+                    overlay.value = null
+                    searchOpen.value = false
+                    todoArchiving.value = false
+                    historyUnlocked.value = false
+                    searchQuery.value = ""
+                    searchGroup.value = TimeGroup.HOUR
+                    searchHits.value = emptyList()
+                    flipResetSignal.value += 1
                     Toast.makeText(
                         applicationContext,
                         "已恢复全部数据(记事 $count 条)",
                         Toast.LENGTH_LONG,
                     ).show()
                 }
+                // 成功:弹窗留在屏幕上,直到用户点「关闭」
+                markBackupSuccess()
             } catch (e: Exception) {
                 val reason = when (e) {
                     is javax.crypto.AEADBadTagException -> "口令不对"
@@ -164,6 +260,8 @@ class MainActivity : FragmentActivity() {
                     else -> e.message ?: e.javaClass.simpleName
                 }
                 runOnUiThread { restoreError.value = reason }
+                // 失败也停住,让用户看清原因(关掉后原来的口令框里也还有)
+                markBackupFailed("恢复失败")
             }
         }
     }
@@ -180,8 +278,8 @@ class MainActivity : FragmentActivity() {
             )
         }
 
-        // 开发期:库里一条记事都没有时,自动填一批测试数据。
-        // 只在调试包生效,正式包不会跑。
+        // 开发期:调试包启动时自动填一套测试数据(只跑一次,由 prefs 标记控制)。
+        // 正式包不会跑 —— 正式版首次打开是空的。
         if (BuildConfig.DEBUG) {
             CoroutineScope(Dispatchers.IO).launch {
                 SeedData.seedForBackupTest(NidusDatabase.get(applicationContext), applicationContext)
@@ -401,6 +499,15 @@ class MainActivity : FragmentActivity() {
 
                     // 搜索和公告也是覆盖层,统一在下面这个 when 里 ——
                     // 原来它们各是一个布尔 + 一个 if
+                    // 导出 / 恢复的终端式进度
+                    if (backupRunning.value) {
+                        BackupProgressDialog(
+                            title = backupTitle.value,
+                            lines = backupLines.value,
+                            finished = backupFinished.value,
+                            onClose = { closeBackupProgress() },
+                        )
+                    }
                     }   // Box 结束
                     }
                 }
@@ -419,6 +526,59 @@ class MainActivity : FragmentActivity() {
             skipNextLock = false
         } else {
             unlocked.value = false
+        }
+    }
+}
+
+/** 终端式的进度弹窗:不可点掉,做完自动消失。 */
+@Composable
+private fun BackupProgressDialog(
+    title: String,
+    lines: List<String>,
+    finished: Boolean,
+    onClose: () -> Unit,
+) {
+    // 进行中:点外面 / 按返回都关不掉。完成后才能关。
+    Dialog(onDismissRequest = { if (finished) onClose() }) {
+        Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp) {
+            Column(
+                modifier = Modifier
+                    .width(320.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.size(10.dp))
+                val scroll = rememberScrollState()
+                LaunchedEffect(lines.size) { scroll.scrollTo(scroll.maxValue) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .verticalScroll(scroll),
+                ) {
+                    lines.forEach { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            softWrap = false,
+                        )
+                    }
+                }
+                if (finished) {
+                    Spacer(Modifier.size(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = onClose) { Text("关闭") }
+                    }
+                }
+            }
         }
     }
 }

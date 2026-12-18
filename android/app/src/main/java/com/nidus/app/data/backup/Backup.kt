@@ -62,22 +62,49 @@ object Backup {
      *
      * [passphrase] 是用户当场输入的口令,只在这个方法里短暂存在,不落盘。
      */
-    suspend fun export(context: Context, uri: Uri, passphrase: String) = withContext(Dispatchers.IO) {
+    suspend fun export(
+        context: Context,
+        uri: Uri,
+        passphrase: String,
+        /** 终端式进度:每收到一行,就追加到进度面板里。 */
+        onProgress: (String) -> Unit = {},
+    ) = withContext(Dispatchers.IO) {
         val dao = NidusDatabase.get(context).noteDao()
 
-        // 明文 JSON 只活在内存里:不写临时文件、不进剪贴板
-        val plain = buildJson(
-            notes = dao.allNotesForBackup(),
-            todos = dao.allTodosForBackup(),
-            memorials = dao.allMemorialsForBackup(),
-            edits = dao.allEditsForBackup(),
-            announceSeen = dao.allAnnounceSeenForBackup(),
-        ).toByteArray(Charsets.UTF_8)
-        val bytes = encrypt(plain, passphrase)
+        onProgress("读取 记事")
+        val notes = dao.allNotesForBackup()
+        onProgress("读取 记事        ${notes.size} 条")
+        onProgress("读取 待办")
+        val todos = dao.allTodosForBackup()
+        onProgress("读取 待办        ${todos.size} 条")
+        onProgress("读取 纪念")
+        val memorials = dao.allMemorialsForBackup()
+        onProgress("读取 纪念        ${memorials.size} 条")
+        onProgress("读取 版本记录")
+        val edits = dao.allEditsForBackup()
+        onProgress("读取 版本记录    ${edits.size} 条")
+        onProgress("读取 公告标记")
+        val seen = dao.allAnnounceSeenForBackup()
+        onProgress("读取 公告标记    ${seen.size} 条")
+        val total = notes.size + todos.size + memorials.size + edits.size + seen.size
+        onProgress("读取 完成        $total 条")
 
+        // 明文 JSON 只活在内存里:不写临时文件、不进剪贴板
+        val json = buildJson(notes, todos, memorials, edits, seen) { done ->
+            onProgress("组装 JSON        $done/$total")
+        }
+        val plain = json.toByteArray(Charsets.UTF_8)
+
+        val bytes = encrypt(plain, passphrase) { done ->
+            onProgress("加密 密钥        $done/$ITERATIONS")
+        }
+        onProgress("加密 内容        完成")
+
+        onProgress("写入文件")
         context.contentResolver.openOutputStream(uri)?.use { stream ->
             stream.write(bytes)
         } ?: error("无法写入所选位置")
+        onProgress("写入 完成        ${bytes.size} 字节")
     }
 
     /**
@@ -88,23 +115,42 @@ object Backup {
      *
      * 能读两种格式:v1(只有记事)与 v2(全部文字记录)。
      */
-    suspend fun restore(context: Context, uri: Uri, passphrase: String): Int =
+    suspend fun restore(
+        context: Context,
+        uri: Uri,
+        passphrase: String,
+        /** 终端式进度:每收到一行,就追加到进度面板里。 */
+        onProgress: (String) -> Unit = {},
+    ): Int =
         withContext(Dispatchers.IO) {
+            onProgress("读取文件")
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: error("读不到所选文件")
+            onProgress("读取文件        ${bytes.size} 字节")
 
-            val plain = decrypt(bytes, passphrase)
+            val plain = decrypt(bytes, passphrase) { done ->
+                onProgress("解密 密钥        $done/$ITERATIONS")
+            }
+            onProgress("解密 内容        完成")
             val root = JSONObject(String(plain, Charsets.UTF_8))
             val dao = NidusDatabase.get(context).noteDao()
 
             if (root.optInt("version", 1) >= 2) {
+                onProgress("解析 内容")
                 val notes = parseNotes(root.getJSONArray("notes"))
+                onProgress("解析 记事        ${notes.size} 条")
                 val todos = parseTodos(root.optJSONArray("todos"))
+                onProgress("解析 待办        ${todos.size} 条")
                 val memorials = parseMemorials(root.optJSONArray("memorials"))
+                onProgress("解析 纪念        ${memorials.size} 条")
                 val edits = parseEdits(root.optJSONArray("edits"))
+                onProgress("解析 版本记录    ${edits.size} 条")
                 val seen = parseAnnounceSeen(root.optJSONArray("announceSeen"))
+                onProgress("解析 公告标记    ${seen.size} 条")
 
+                onProgress("写入数据库")
                 dao.replaceAllV2(notes, todos, memorials, edits, seen)
+                onProgress("写入 完成")
                 notes.size
             } else {
                 // v1:只有记事,版本记录嵌在每条记事下面
@@ -149,8 +195,10 @@ object Backup {
                     )
                 }
 
+                onProgress("解析 记事        ${notes.size} 条")
                 // 老备份里没有待办 / 纪念 / 弹过标记 —— 恢复时这三张表清空,
                 // 和"整个替换"的语义保持一致
+                onProgress("写入数据库")
                 dao.replaceAllV2(
                     notes = notes,
                     todos = emptyList(),
@@ -158,6 +206,7 @@ object Backup {
                     edits = edits,
                     announceSeen = emptyList(),
                 )
+                onProgress("写入 完成")
                 notes.size
             }
         }
@@ -170,13 +219,23 @@ object Backup {
         memorials: List<MemorialEntity>,
         edits: List<EditEntity>,
         announceSeen: List<AnnounceSeenEntity>,
+        report: (Int) -> Unit = {},
     ): String {
+        val total = notes.size + todos.size + memorials.size + edits.size + announceSeen.size
+        val step = (total / 40).coerceAtLeast(1)
+        var done = 0
+        fun tick() {
+            done++
+            if (done % step == 0 || done == total) report(done)
+        }
+
         val root = JSONObject()
         root.put("version", FORMAT_VERSION)
         root.put("exportedAt", System.currentTimeMillis())
 
         val noteArray = JSONArray()
         notes.forEach { note ->
+            tick()
             noteArray.put(JSONObject().apply {
                 put("id", note.id)
                 put("createdAt", note.createdAt)
@@ -192,6 +251,7 @@ object Backup {
 
         val todoArray = JSONArray()
         todos.forEach { todo ->
+            tick()
             todoArray.put(JSONObject().apply {
                 put("id", todo.id)
                 put("noteId", todo.noteId ?: JSONObject.NULL)
@@ -208,6 +268,7 @@ object Backup {
 
         val memorialArray = JSONArray()
         memorials.forEach { m ->
+            tick()
             memorialArray.put(JSONObject().apply {
                 put("id", m.id)
                 put("month", m.month)
@@ -224,6 +285,7 @@ object Backup {
 
         val editArray = JSONArray()
         edits.forEach { edit ->
+            tick()
             editArray.put(JSONObject().apply {
                 put("id", edit.id)
                 put("ownerType", edit.ownerType)
@@ -239,6 +301,7 @@ object Backup {
 
         val seenArray = JSONArray()
         announceSeen.forEach { item ->
+            tick()
             seenArray.put(JSONObject().apply {
                 put("key", item.key)
                 put("seenAt", item.seenAt)
@@ -341,10 +404,14 @@ object Backup {
         return out
     }
 
-    private fun encrypt(plain: ByteArray, passphrase: String): ByteArray {
+    private fun encrypt(
+        plain: ByteArray,
+        passphrase: String,
+        onKeyStep: (Int) -> Unit = {},
+    ): ByteArray {
         val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
-        val key = deriveKey(passphrase, salt)
+        val key = deriveKey(passphrase, salt, onKeyStep)
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
@@ -359,7 +426,11 @@ object Backup {
         return out.toByteArray()
     }
 
-    private fun decrypt(bytes: ByteArray, passphrase: String): ByteArray {
+    private fun decrypt(
+        bytes: ByteArray,
+        passphrase: String,
+        onKeyStep: (Int) -> Unit = {},
+    ): ByteArray {
         val headerSize = MAGIC.length + 1
         require(bytes.size > headerSize + SALT_BYTES + IV_BYTES) { "文件不完整" }
 
@@ -375,16 +446,24 @@ object Backup {
         val body = bytes.copyOfRange(headerSize + SALT_BYTES + IV_BYTES, bytes.size)
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, deriveKey(passphrase, salt), GCMParameterSpec(TAG_BITS, iv))
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            deriveKey(passphrase, salt, onKeyStep),
+            GCMParameterSpec(TAG_BITS, iv),
+        )
         // 口令错 / 文件被改 → 这里抛 AEADBadTagException
         return cipher.doFinal(body)
     }
 
-    private fun deriveKey(passphrase: String, salt: ByteArray): SecretKeySpec {
+    private fun deriveKey(
+        passphrase: String,
+        salt: ByteArray,
+        onKeyStep: (Int) -> Unit = {},
+    ): SecretKeySpec {
         // 先做 NFC 规范化再取 UTF-8 字节:
         // 保证"看起来一样"的口令在任何设备上都得到同一串字节。
         val normalized = Normalizer.normalize(passphrase, Normalizer.Form.NFC)
-        return SecretKeySpec(pbkdf2(normalized.toByteArray(Charsets.UTF_8), salt), "AES")
+        return SecretKeySpec(pbkdf2(normalized.toByteArray(Charsets.UTF_8), salt, onKeyStep), "AES")
     }
 
     /**
@@ -393,7 +472,11 @@ object Backup {
      * 自己实现而不是用 SecretKeyFactory:不同平台对"口令字符怎么转字节"的处理并不统一,
      * 自己转 UTF-8 才能保证备份文件在任何设备上都解得开。
      */
-    private fun pbkdf2(password: ByteArray, salt: ByteArray): ByteArray {
+    private fun pbkdf2(
+        password: ByteArray,
+        salt: ByteArray,
+        onKeyStep: (Int) -> Unit = {},
+    ): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(password, "HmacSHA256"))
 
@@ -418,7 +501,9 @@ object Backup {
                 for (i in t.indices) {
                     t[i] = (t[i].toInt() xor u[i].toInt()).toByte()
                 }
+                if (round % 5000 == 0) onKeyStep(round)
             }
+            onKeyStep(ITERATIONS)
             val length = minOf(t.size, KEY_BYTES - offset)
             System.arraycopy(t, 0, result, offset, length)
             offset += length
