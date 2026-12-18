@@ -76,9 +76,24 @@ object SeedData {
      * 由 SharedPreferences 里的一个标记控制,只在标记不在时跑一次 ——
      * 恢复备份之后重启 App 不会再被它覆盖。
      */
+    /** 检查 + 置标记要原子,所以用一把锁。 */
+    private val seedLock = Any()
+
     suspend fun seedForBackupTest(db: NidusDatabase, context: android.content.Context) {
         val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
-        if (prefs.getBoolean(FLAG, false)) return
+
+        // **先占位,再灌数据**:检查与置标记在同一个锁里、并用 commit 同步落盘。
+        // 之前是先灌完再 apply(),若是并发/快速重进(例如连按两次 Run),
+        // 两次都会看到"还没标记",各灌一份 → 数据双份。
+        val first = synchronized(seedLock) {
+            if (prefs.getBoolean(FLAG, false)) {
+                false
+            } else {
+                prefs.edit().putBoolean(FLAG, true).commit()
+                true
+            }
+        }
+        if (!first) return
 
         val dao = db.noteDao()
         val now = LocalDateTime.now()
@@ -96,8 +111,6 @@ object SeedData {
         seedTodos(dao, db.todoDao(), now)
         seedMemorials(db.memorialDao(), now)
         seedExtras(db, now)
-
-        prefs.edit().putBoolean(FLAG, true).apply()
     }
 
     /**
