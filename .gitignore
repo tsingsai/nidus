@@ -16,6 +16,8 @@ captures/
 .cxx/
 *.apk
 *.aab
+# Android Studio「Generate Signed APK」向导的输出目录
+android/app/release/
 *.ap_
 *.dex
 *.class

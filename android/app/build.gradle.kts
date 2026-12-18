@@ -20,21 +20,19 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            // 临时:借用调试签名,只为在本机装一次正式版看流畅度。
-            // 发布前必须删掉这两行,换成自己的 keystore ——
-            // 否则换签名时要卸载重装,数据会没。
-            signingConfig = signingConfigs.getByName("debug")
+            // 签名不在这里配:正式包由 Android Studio 的
+            // 「Generate Signed App Bundle or APK」向导在构建时提供 keystore,
+            // 口令不落盘。这里不写 signingConfig,普通 release 构建产出未签名包。
             optimization {
                 // 暂时关掉:开启时 R8 会把 kotlin.** 一起改名,
                 // 启动就崩(IllegalAccessError: kotlin.collections.g ...)。
-                // 正式发布前要重新打开并配好规则。
                 enable = false
             }
         }
