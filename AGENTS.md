@@ -109,8 +109,15 @@ agent 理解成"以后改",推迟了一天。
 
 ---
 
-## 七、发布前必须处理
+## 七、发布与版本(现行)
 
-- `fallbackToDestructiveMigration()` 仍在:改表结构会清空用户数据,需要写迁移
-- `optimization.enable = false`(R8 会崩)与借用 debug 签名,都是临时配置,发布前必须改回
-- 版本号仍为 `1.0`,计划在功能稳定后打 `0.1.0`
+- 数据库 `version = 17`。已去掉 `fallbackToDestructiveMigration()`,并打开 `exportSchema`,
+  表结构导出在 `android/app/schemas/`。**改表结构必须写 `Migration(旧, 新)`**;
+  改表前先「⋯ → 导出全部」。
+- release 不在 `build.gradle.kts` 里配签名(不再借用 debug 签名)。正式包由 Android Studio 的
+  「Generate Signed App Bundle or APK」向导用作者自己的 keystore 签名;
+  keystore 在仓库外,口令不落盘。
+- `optimization.enable = false`(R8 会崩)保持关闭 —— 这是 0.1.0 的已知限制。
+- `versionName = "0.1.0"`,`versionCode = 1`。
+- 调试包:`applicationIdSuffix = ".debug"`、`versionNameSuffix = "-debug"`,
+  桌面名 `Nidus debug`(`src/debug/res/values/strings.xml`);首次启动自动灌测试数据。
