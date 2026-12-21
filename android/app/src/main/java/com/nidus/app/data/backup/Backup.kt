@@ -6,16 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.security.SecureRandom
-import java.text.Normalizer
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.Mac
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 import com.nidus.app.data.announce.AnnounceSeenEntity
 import com.nidus.app.data.db.NidusDatabase
 import com.nidus.app.data.edit.EditEntity
@@ -44,13 +37,9 @@ import com.nidus.app.data.todo.TodoEntity
  */
 object Backup {
 
-    private const val MAGIC = "NIDS"
-    private const val FORMAT_VERSION = 2
-    private const val ITERATIONS = 100_000
-    private const val KEY_BYTES = 32
-    private const val SALT_BYTES = 16
-    private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
+    // 加解密的常量与实现在 [BackupCrypto](纯 Kotlin,可在 JVM 单元测试里跑)
+    private const val FORMAT_VERSION = BackupCrypto.FORMAT_VERSION
+    private const val ITERATIONS = BackupCrypto.ITERATIONS
 
     private val FILE_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm")
 
@@ -95,7 +84,7 @@ object Backup {
         }
         val plain = json.toByteArray(Charsets.UTF_8)
 
-        val bytes = encrypt(plain, passphrase) { done ->
+        val bytes = BackupCrypto.encrypt(plain, passphrase) { done ->
             onProgress("加密 密钥        $done/$ITERATIONS")
         }
         onProgress("加密 内容        完成")
@@ -128,7 +117,7 @@ object Backup {
                 ?: error("读不到所选文件")
             onProgress("读取文件        ${bytes.size} 字节")
 
-            val plain = decrypt(bytes, passphrase) { done ->
+            val plain = BackupCrypto.decrypt(bytes, passphrase) { done ->
                 onProgress("解密 密钥        $done/$ITERATIONS")
             }
             onProgress("解密 内容        完成")
@@ -404,111 +393,4 @@ object Backup {
         return out
     }
 
-    private fun encrypt(
-        plain: ByteArray,
-        passphrase: String,
-        onKeyStep: (Int) -> Unit = {},
-    ): ByteArray {
-        val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
-        val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
-        val key = deriveKey(passphrase, salt, onKeyStep)
-
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
-        val body = cipher.doFinal(plain)
-
-        val out = ByteArrayOutputStream()
-        out.write(MAGIC.toByteArray(Charsets.US_ASCII))
-        out.write(FORMAT_VERSION)
-        out.write(salt)
-        out.write(iv)
-        out.write(body)
-        return out.toByteArray()
-    }
-
-    private fun decrypt(
-        bytes: ByteArray,
-        passphrase: String,
-        onKeyStep: (Int) -> Unit = {},
-    ): ByteArray {
-        val headerSize = MAGIC.length + 1
-        require(bytes.size > headerSize + SALT_BYTES + IV_BYTES) { "文件不完整" }
-
-        val magic = String(bytes, 0, MAGIC.length, Charsets.US_ASCII)
-        require(magic == MAGIC) { "这不是 Nidus 的备份文件" }
-
-        val version = bytes[MAGIC.length].toInt()
-        // v1 的文件也要能读 —— 旧备份不能因为格式升级就打不开
-        require(version in 1..FORMAT_VERSION) { "备份文件版本不支持:$version" }
-
-        val salt = bytes.copyOfRange(headerSize, headerSize + SALT_BYTES)
-        val iv = bytes.copyOfRange(headerSize + SALT_BYTES, headerSize + SALT_BYTES + IV_BYTES)
-        val body = bytes.copyOfRange(headerSize + SALT_BYTES + IV_BYTES, bytes.size)
-
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            deriveKey(passphrase, salt, onKeyStep),
-            GCMParameterSpec(TAG_BITS, iv),
-        )
-        // 口令错 / 文件被改 → 这里抛 AEADBadTagException
-        return cipher.doFinal(body)
-    }
-
-    private fun deriveKey(
-        passphrase: String,
-        salt: ByteArray,
-        onKeyStep: (Int) -> Unit = {},
-    ): SecretKeySpec {
-        // 先做 NFC 规范化再取 UTF-8 字节:
-        // 保证"看起来一样"的口令在任何设备上都得到同一串字节。
-        val normalized = Normalizer.normalize(passphrase, Normalizer.Form.NFC)
-        return SecretKeySpec(pbkdf2(normalized.toByteArray(Charsets.UTF_8), salt, onKeyStep), "AES")
-    }
-
-    /**
-     * PBKDF2-HMAC-SHA256。
-     *
-     * 自己实现而不是用 SecretKeyFactory:不同平台对"口令字符怎么转字节"的处理并不统一,
-     * 自己转 UTF-8 才能保证备份文件在任何设备上都解得开。
-     */
-    private fun pbkdf2(
-        password: ByteArray,
-        salt: ByteArray,
-        onKeyStep: (Int) -> Unit = {},
-    ): ByteArray {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(password, "HmacSHA256"))
-
-        val result = ByteArray(KEY_BYTES)
-        var offset = 0
-        var blockIndex = 1
-
-        while (offset < KEY_BYTES) {
-            mac.update(salt)
-            mac.update(
-                byteArrayOf(
-                    (blockIndex ushr 24).toByte(),
-                    (blockIndex ushr 16).toByte(),
-                    (blockIndex ushr 8).toByte(),
-                    blockIndex.toByte(),
-                )
-            )
-            var u = mac.doFinal()
-            val t = u.copyOf()
-            for (round in 1 until ITERATIONS) {
-                u = mac.doFinal(u)
-                for (i in t.indices) {
-                    t[i] = (t[i].toInt() xor u[i].toInt()).toByte()
-                }
-                if (round % 5000 == 0) onKeyStep(round)
-            }
-            onKeyStep(ITERATIONS)
-            val length = minOf(t.size, KEY_BYTES - offset)
-            System.arraycopy(t, 0, result, offset, length)
-            offset += length
-            blockIndex++
-        }
-        return result
-    }
 }
