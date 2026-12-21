@@ -52,11 +52,8 @@ class AnnouncementRepository(context: Context) {
             if (days < 0) return@forEach
 
             val hoursLeft = Duration.between(now, due).toHours()
-            val milestone = when {
-                // 1 档按真实时间:还剩不到一天
-                hoursLeft in 0..24 -> 1
-                else -> TODO_MILESTONES.firstOrNull { days <= it } ?: return@forEach
-            }
+            // 档位计算在 AnnouncementRules(纯函数,有单元测试)
+            val milestone = AnnouncementRules.todoMilestone(days, hoursLeft) ?: return@forEach
             result += Announcement(
                 key = "todo:${todo.id}:$milestone",
                 kind = Announcement.Kind.TODO,
@@ -71,7 +68,7 @@ class AnnouncementRepository(context: Context) {
                 .getOrNull() ?: return@forEach
             val next = if (date.isBefore(today)) date.plusYears(1) else date
             val days = ChronoUnit.DAYS.between(today, next).toInt()
-            val milestone = MEMORIAL_MILESTONES.firstOrNull { days <= it } ?: return@forEach
+            val milestone = AnnouncementRules.memorialMilestone(days) ?: return@forEach
             result += Announcement(
                 key = "memorial:${memorial.id}:$milestone",
                 kind = Announcement.Kind.MEMORIAL,
@@ -134,9 +131,4 @@ class AnnouncementRepository(context: Context) {
         }
     }
 
-    companion object {
-        /** 待办与纪念共用同一组档位。 */
-        val TODO_MILESTONES = listOf(21, 7, 1)
-        val MEMORIAL_MILESTONES = listOf(21, 7, 1)
-    }
 }
